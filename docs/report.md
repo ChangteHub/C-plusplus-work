@@ -87,7 +87,7 @@ Web 层由 web_server、routes、person_codec 处理协议与资料转换，Serv
 
 ## 三 代码实现
 
-以下为自编关键代码摘录，省略与说明无关的字段及实现；完整源码随项目提交，第三方库不作为个人代码展示。
+本设计的完整源码托管在两个公开仓库。Web 版（服务器部署版）位于 https://github.com/ChangteHub/C-plusplus-work，包含本报告全部截图对应的功能、Nginx 与 systemd 部署配置及自动化测试；控制台精简版位于 https://github.com/ChangteHub/SchoolPersonnelConsole，纯 C++17 标准库实现，类体系与 Web 版同源，便于课堂演示与逐行讲解。以下为自编关键代码摘录，省略与说明无关的字段及实现；第三方库不作为个人代码展示。
 
 ### 人员抽象基类与知识点
 

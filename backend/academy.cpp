@@ -346,7 +346,7 @@ void Academy::saveGrade(const std::string &courseId, const json &grade) {
         !grade.at("score").is_number())
         throw std::invalid_argument("学号或成绩格式不正确");
     double score = grade.at("score").get<double>();
-    if (!std::isfinite(score) || score < 0 || score > 100 ||
+    if (!std::isfinite(score) || !inRange(score, 0.0, 100.0) ||
         std::abs(score * 100 - std::round(score * 100)) > 1e-7)
         throw std::invalid_argument("成绩须为 0–100 分，最多两位小数");
     std::lock_guard<std::mutex> guard(dao.dbMutex);

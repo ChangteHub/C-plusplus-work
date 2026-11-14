@@ -24,6 +24,15 @@ int main() {
         std::vector<Grade> grades = {Grade("S2", 8000), Grade("G1", 9050), Grade("S1", 9050)};
         std::sort(grades.begin(), grades.end());
         assert(grades[0].getStudentId() == "G1" && grades[2].getStudentId() == "S2");
+        // Grade 前置/后置 ++/--：前置返回调整后的自身，后置返回调整前的副本。
+        Grade tuned("S3", 8900);
+        assert((++tuned).getHundredths() == 8901 && tuned.getHundredths() == 8901);
+        assert(tuned++.getHundredths() == 8901 && tuned.getHundredths() == 8902);
+        assert((--tuned).getHundredths() == 8901 && tuned.getHundredths() == 8901);
+        assert(tuned--.getHundredths() == 8901 && tuned.getHundredths() == 8900);
+        // inRange 函数模板：年龄与成绩的区间校验复用。
+        assert(inRange(20, 18, 100) && inRange(9050, 0, 10000));
+        assert(!inRange(5, 18, 100) && !inRange(100.5, 0.0, 100.0));
     }
     assert(Person::getLiveCount() == before);
 }

@@ -42,7 +42,7 @@ public:
     void setId(const string& v) { id = v; }
     void setName(const string& v) { name = v; }
     void setGender(const string& v) { gender = v; }
-    void setAge(int v) { age = v; }
+    void setAge(int age) { this->age = age; }  // 形参与数据成员同名，用 this 指针区分（实验六）
     void setPhone(const string& v) { phone = v; }
 
     // 纯虚函数：由派生类实现

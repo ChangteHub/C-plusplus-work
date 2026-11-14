@@ -1,4 +1,5 @@
 #include "person_codec.h"
+#include "academic.h"
 #include "adminstaff.h"
 #include "graduate.h"
 #include "student.h"
@@ -64,7 +65,7 @@ std::unique_ptr<Person> parsePerson(const std::string &raw) {
         throw std::invalid_argument("人员类别必须为 teacher、admin、student、graduate 或 worker");
     const int minimumAge = type == "student" ? 6 : 18;
     if (!body.contains("age") || !body.at("age").is_number_integer() ||
-        body.at("age") < minimumAge || body.at("age") > 100)
+        !inRange(body.at("age").get<int>(), minimumAge, 100))
         throw std::invalid_argument("年龄必须是 " + std::to_string(minimumAge) + " 到 100 的整数");
     if (type != "student" && type != "graduate" &&
         (!body.contains("salary") || !body.at("salary").is_number() || body.at("salary") < 0 ||

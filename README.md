@@ -2,7 +2,7 @@
 
 C++17 学校人员管理作业，使用浏览器界面、C++ HTTP 后端和 SQLite 文件数据库。个人账号、本科生与研究生、课程成绩与排名、研究生多重继承和文件保存均已实现，保留行政人员、普通工作者和控制台程序。
 
-网站：[https://huawei.swustmarket.xyz](https://huawei.swustmarket.xyz)。纯 C++17 控制台精简版（课堂演示，同一套类体系）见公开仓库 [ChangteHub/SchoolPersonnelConsole](https://github.com/ChangteHub/SchoolPersonnelConsole)。发布记录、备份和更新方法见 [部署说明](deploy/README.md)。管理员凭据与实际人员数据库只保存在服务器。
+网站：[https://swustmarket.xyz](https://swustmarket.xyz)（www 与 huawei 子域同样指向该系统）。纯 C++17 控制台精简版（课堂演示，同一套类体系）见公开仓库 [ChangteHub/SchoolPersonnelConsole](https://github.com/ChangteHub/SchoolPersonnelConsole)。发布记录、备份和更新方法见 [部署说明](deploy/README.md)。管理员凭据与实际人员数据库只保存在服务器。
 
 ## 使用系统
 

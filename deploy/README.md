@@ -4,6 +4,8 @@
 
 2026 年 12 月 1 日，原阿里云实例（47.108.214.233）过期停机，系统迁移至华为云实例（1.95.214.220），替换原 Paiju Staging 测试站，根域名 `swustmarket.xyz`、`www.swustmarket.xyz` 与 `huawei.swustmarket.xyz` 的 DNS 已全部指向华为云，线上地址为 [https://swustmarket.xyz](https://swustmarket.xyz)，三个域名由同一证书覆盖并续期演练通过。当前部署的站点配置见 `nginx.huawei.https.conf`；新实例使用全新 SQLite 数据库，管理员凭据只保存在服务器 `/etc/school-personnel/environment`（权限 0600）。
 
+同日按用户要求清理了该服务器上的其他项目：停用并删除 SmartLife AI（systemd 服务、`/opt/smartlife-ai`、`/var/www/smartlife-ai` 与 nginx 默认站点），删除 Paiju Staging 的全部残留（服务及 drop-in、`/opt/paiju-staging`、nginx 配置、系统用户、`paiju_staging` 数据库与静态资源目录），随后停用仅被 Paiju 使用的 PostgreSQL。清理未保留备份；`/var/www/paiju-acme` 因用于三个域名的证书 ACME 验证而保留。当前服务器仅运行 nginx 与本服务，IP 访问 80 端口自动 301 跳转到 https://swustmarket.xyz，IP 直连 443 无 SNI 握手被拒绝。
+
 2026 年 10 月 11 日首次部署到 [https://swustmarket.xyz](https://swustmarket.xyz)，公网验证完成。后端、Nginx 和 `certbot.timer` 均已启用开机启动；证书模拟续期通过，续期后的 Nginx reload 钩子也已运行验证。首次部署的空数据库备份位于 `/var/backups/school-personnel/school-20261011-initial.db`。
 
 同日此前已发布教师、行政人员、学生、普通工作者四类人员版本，当时发布目录为 `/opt/school-personnel/releases/20261011-four-types`。Windows 和 Ubuntu 的 16 组接口测试及控制台测试均通过。更新前后数据库备份分别为 `/var/backups/school-personnel/school-20261011-before-four-types.db` 和 `/var/backups/school-personnel/school-20261011-after-four-types.db`；原有人员记录经逐字段比对保留，公网新增类别的验证记录已删除。网站账号和密码保持原配置。

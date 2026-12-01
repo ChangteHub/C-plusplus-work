@@ -2,6 +2,8 @@
 
 本目录提供 Ubuntu 24.04 的 systemd 和 Nginx 配置。C++ 服务监听 `127.0.0.1:18080`，Nginx 通过 HTTPS 提供页面和 API；SQLite 数据库独立保存在 `/var/lib/school-personnel/school.db`。域名模板使用 `swustmarket.xyz`，迁移服务器时需修改域名和证书路径。
 
+2026 年 12 月 1 日，原阿里云实例（47.108.214.233）过期停机，系统迁移至华为云实例（1.95.214.220），替换原 Paiju Staging 测试站，线上地址改为 [https://huawei.swustmarket.xyz](https://huawei.swustmarket.xyz)。当前部署的站点配置见 `nginx.huawei.https.conf`；新实例使用全新 SQLite 数据库，管理员凭据只保存在服务器 `/etc/school-personnel/environment`（权限 0600）。旧域名 `swustmarket.xyz` 的 DNS 仍指向已停机的阿里云实例，因此不再可访问。
+
 2026 年 10 月 11 日首次部署到 [https://swustmarket.xyz](https://swustmarket.xyz)，公网验证完成。后端、Nginx 和 `certbot.timer` 均已启用开机启动；证书模拟续期通过，续期后的 Nginx reload 钩子也已运行验证。首次部署的空数据库备份位于 `/var/backups/school-personnel/school-20261011-initial.db`。
 
 同日此前已发布教师、行政人员、学生、普通工作者四类人员版本，当时发布目录为 `/opt/school-personnel/releases/20261011-four-types`。Windows 和 Ubuntu 的 16 组接口测试及控制台测试均通过。更新前后数据库备份分别为 `/var/backups/school-personnel/school-20261011-before-four-types.db` 和 `/var/backups/school-personnel/school-20261011-after-four-types.db`；原有人员记录经逐字段比对保留，公网新增类别的验证记录已删除。网站账号和密码保持原配置。

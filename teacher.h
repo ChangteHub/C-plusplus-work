@@ -3,7 +3,7 @@
 
 #include "person.h"
 
-// 教师类
+// 教师类：虚继承 Person，记录院系、职称和工资
 class Teacher : virtual public Person {
 private:
     string department;  // 所属院系

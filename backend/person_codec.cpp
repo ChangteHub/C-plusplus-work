@@ -7,6 +7,7 @@
 #include "worker.h"
 #include <stdexcept>
 using nlohmann::json;
+// 人员对象转 JSON：先判断研究生再判断教师，避免丢研究方向/导师字段
 json personJson(const Person &person) {
     json out = {{"id", person.getId()},         {"name", person.getName()},
                 {"gender", person.getGender()}, {"age", person.getAge()},
@@ -43,6 +44,7 @@ json personJson(const Person &person) {
         throw std::runtime_error("Unsupported personnel type in storage");
     return out;
 }
+// 读取字符串字段；可选字段缺失时返回空串
 std::string textField(const json &body, const char *key, bool optional) {
     if (optional && !body.contains(key))
         return "";
@@ -50,6 +52,7 @@ std::string textField(const json &body, const char *key, bool optional) {
         throw std::invalid_argument(std::string("字段必须是字符串：") + key);
     return body.at(key).get<std::string>();
 }
+// JSON 转人员对象：校验类别、年龄、工资、入学年份后构造对应派生类
 std::unique_ptr<Person> parsePerson(const std::string &raw) {
     json body;
     try {

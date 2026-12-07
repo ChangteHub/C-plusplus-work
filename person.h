@@ -31,18 +31,18 @@ public:
     // 友元输出运算符：统一输出任意派生人员的公共信息。
     friend ostream& operator<<(ostream& os, const Person& person);
 
-    // 访问器
+    // 只读访问器：不修改对象状态，均声明为 const
     string getId() const { return id; }
     string getName() const { return name; }
     string getGender() const { return gender; }
     int getAge() const { return age; }
     string getPhone() const { return phone; }
 
-    // 修改器
+    // 修改器：供管理员编辑或控制台修改调用
     void setId(const string& v) { id = v; }
     void setName(const string& v) { name = v; }
     void setGender(const string& v) { gender = v; }
-    void setAge(int age) { this->age = age; }  // 形参与数据成员同名，用 this 指针区分（实验六）
+    void setAge(int age) { this->age = age; }  // 形参与数据成员同名，用 this 指针区分
     void setPhone(const string& v) { phone = v; }
 
     // 纯虚函数：由派生类实现

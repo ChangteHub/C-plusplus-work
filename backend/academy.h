@@ -11,6 +11,7 @@ struct Identity {
     std::string id;
 };
 
+// 业务层：账号、会话、课程、成绩与导出；所有数据读写都通过 Dao 完成
 class Academy {
     Dao &dao;
     std::mutex exportMutex;

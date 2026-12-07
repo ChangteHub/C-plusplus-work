@@ -17,6 +17,8 @@
 using namespace std;
 namespace fs = std::filesystem;
 
+// 文本文件采用“每行一条记录、| 分隔字段”的格式；
+// 字段中的反斜杠、竖线、换行按转义规则保存，避免破坏行结构。
 namespace {
 
 const char* kPeople = "people.txt";
@@ -25,6 +27,7 @@ const char* kSessions = "sessions.txt";
 const char* kCourses = "courses.txt";
 const char* kGrades = "grades.txt";
 
+// 解析整数字段；格式错误时抛出带字段名的存储异常
 long long parseInteger(const string& text, const char* field) {
     size_t used = 0;
     try {
@@ -36,6 +39,7 @@ long long parseInteger(const string& text, const char* field) {
     }
 }
 
+// 解析浮点字段；格式错误时抛出带字段名的存储异常
 double parseNumber(const string& text, const char* field) {
     size_t used = 0;
     try {
@@ -47,6 +51,7 @@ double parseNumber(const string& text, const char* field) {
     }
 }
 
+// 读取指定下标字段；兼容旧版 10 字段记录，缺失字段使用默认值
 string fieldAt(const vector<string>& fields, size_t index, const string& fallback = "") {
     return index < fields.size() ? fields[index] : fallback;
 }
@@ -56,10 +61,12 @@ string fieldAt(const vector<string>& fields, size_t index, const string& fallbac
 Dao::Dao() = default;
 Dao::~Dao() { close(); }
 
+// 拼接数据目录下的文件路径
 string Dao::path(const string& name) const {
     return (fs::path(dir) / name).string();
 }
 
+// 首启动时创建五个空数据文件，后续直接复用
 void Dao::ensureFiles() {
     for (const char* name : {kPeople, kAccounts, kSessions, kCourses, kGrades}) {
         string file = path(name);
@@ -70,6 +77,7 @@ void Dao::ensureFiles() {
     }
 }
 
+// 打开数据目录：创建目录与文件、校验全部记录，并把旧版 10 字段补齐为 16 字段
 bool Dao::open(const string& directory) {
     lock_guard<mutex> guard(dbMutex);
     error_code error;
@@ -95,11 +103,13 @@ bool Dao::open(const string& directory) {
     return true;
 }
 
+// 释放数据目录状态；文本文件无需关闭句柄
 void Dao::close() {
     lock_guard<mutex> guard(dbMutex);
     dir.clear();
 }
 
+// 严格校验 UTF-8：拒绝超过范围、代理区与无效续字节，防止损坏内容进入内存
 bool Dao::validUtf8(const string& text) {
     size_t i = 0;
     while (i < text.size()) {
@@ -122,6 +132,7 @@ bool Dao::validUtf8(const string& text) {
     return true;
 }
 
+// 转义字段：反斜杠、竖线、换行、回车，保证一条记录只占一行
 string Dao::escapeField(const string& text) {
     string result;
     result.reserve(text.size() + 8);
@@ -137,6 +148,7 @@ string Dao::escapeField(const string& text) {
     return result;
 }
 
+// 反转义字段；遇到未知转义序列视为文件损坏
 string Dao::unescapeField(const string& text) {
     string result;
     result.reserve(text.size());
@@ -157,6 +169,7 @@ string Dao::unescapeField(const string& text) {
     return result;
 }
 
+// 按未转义的竖线拆分字段，再逐个反转义
 vector<string> Dao::splitLine(const string& line) {
     vector<string> fields;
     string current;

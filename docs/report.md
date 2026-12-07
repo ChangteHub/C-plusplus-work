@@ -92,26 +92,31 @@ Web 层由 web_server、routes、person_codec 处理协议与资料转换，Serv
 ### 人员抽象基类与知识点
 
 ```cpp
+// 人员抽象基类：集中保存五类人员的公共身份，并规定统一接口
 class Person {
-    static std::atomic<int> liveCount;  // 所有派生对象共用计数
+    // 静态数据成员：统计当前存活的 Person 对象数，所有派生对象共用
+    static std::atomic<int> liveCount;
 protected:
+    // 公共身份字段：派生类可直接使用，类外部不能访问
     std::string id, name, gender, phone;
     int age;
 public:
+    // 默认形参：不同录入场景可用同一条构造函数完成初始化
     Person(std::string id = "", std::string name = "",
            std::string gender = "", int age = 0,
            std::string phone = "");
-    virtual ~Person();                 // 基类指针安全释放派生对象
-    static int getLiveCount() { return liveCount.load(); }
-    friend std::ostream& operator<<(std::ostream&, const Person&);
-    virtual std::string getType() const = 0;
-    virtual void save(std::ostream&) const = 0;
+    virtual ~Person();                 // 虚析构：通过基类指针安全释放派生对象
+    static int getLiveCount() { return liveCount.load(); }  // 静态函数读取计数
+    friend std::ostream& operator<<(std::ostream&, const Person&);  // 友元输出
+    virtual std::string getType() const = 0;      // 纯虚函数：返回人员类别
+    virtual void save(std::ostream&) const = 0;   // 纯虚函数：写入数据文件
 };
 ```
 
 默认形参使不同录入场景复用构造函数；const 引用减少不必要复制。类内访问器体现内联，虚析构确保通过 Person 指针销毁完整对象。liveCount 使用原子类型，避免 Web 并发处理时计数竞争。
 
 ```cpp
+// 友元输出运算符：可直接读取 protected 字段，并调用虚函数得到真实类别
 std::ostream& operator<<(std::ostream& os, const Person& person) {
     return os << person.getType() << " " << person.id
               << " " << person.name << " " << person.gender
@@ -121,21 +126,21 @@ std::ostream& operator<<(std::ostream& os, const Person& person) {
 
 输出运算符是实际使用的友元函数，可以读取 protected 字段，同时调用虚函数得到正确类别。控制台删除确认等公共资料输出使用该运算符。
 
-### 复制构造与静态计数（实验二、三）
+### 复制构造与静态计数
 
 ```cpp
-// Person.cpp：自定义复制构造函数，维护对象存活计数
+// 复制构造函数：逐成员复制公共资料，并使存活对象计数加一
 Person::Person(const Person& other)
     : id(other.id), name(other.name), gender(other.gender),
       age(other.age), phone(other.phone) { ++liveCount; }
 ```
 
-复制构造函数逐成员复制公共资料并使静态计数加一；析构时减一，保证 `getLiveCount()` 始终等于存活对象数。Person 没有指针成员，逐成员复制的浅复制语义是安全的；实验三中 student 类的 `char*` 姓名指针若使用默认复制，两个对象会指向同一块内存并在析构时重复释放，那种情形必须自定义复制构造完成深复制。Grade 保存学号和整数成绩，同样没有指针成员，后置运算符返回调整前副本时依靠隐式复制构造完成，语义与浅复制讨论一致。
+复制构造函数逐成员复制公共资料并使静态计数加一；析构时减一，保证 `getLiveCount()` 始终等于存活对象数。Person 没有指针成员，逐成员复制的浅复制语义是安全的；如果类中的 `char*` 姓名指针使用默认复制，两个对象会指向同一块内存并在析构时重复释放，那种情形必须自定义复制构造完成深复制。Grade 保存学号和整数成绩，同样没有指针成员，后置运算符返回调整前副本时依靠隐式复制构造完成，语义与浅复制讨论一致。
 
-### this 指针与同名形参（实验六）
+### this 指针与同名形参
 
 ```cpp
-// Person.h：形参与数据成员同名，用 this 指针区分
+// 形参与数据成员同名时，用 this 指针区分：this->age 才是当前对象的成员
 void setAge(int age) { this->age = age; }
 ```
 
@@ -144,25 +149,29 @@ Web 编辑回填和控制台修改都通过修改器写入年龄。形参名与�
 ### 虚继承与研究生构造
 
 ```cpp
-class Teacher : virtual public Person { /* 教师专属字段 */ };
-class Student : virtual public Person { /* 学生专属字段 */ };
+// 教师与学生都虚继承 Person：两条路径共享唯一基类子对象
+class Teacher : virtual public Person { /* 专属字段：院系、职称、工资 */ };
+class Student : virtual public Person { /* 专属字段：学院、专业、班级、入学年份 */ };
+
+// 研究生同时具备教师与学生身份（多重继承）
 class GraduateStudent : public Teacher, public Student {
-    std::string researchDirection;
-    std::string supervisor;
+    std::string researchDirection;  // 研究方向
+    std::string supervisor;         // 导师
 public:
     ~GraduateStudent() override = default;
-    std::string getType() const override { return "研究生"; }
-    double getSalary() const override { return 0; }
-    // 其余冲突的虚函数也分别重写
+    std::string getType() const override { return "研究生"; }  // 重写类别
+    double getSalary() const override { return 0; }            // 学生不领工资
+    // 其余冲突的虚函数（input/display/save）也在此重写，消除二义性
 };
 ```
 
 ```cpp
+// 最派生类构造函数：直接初始化虚基类 Person，保证只有一份身份字段
 GraduateStudent::GraduateStudent(
     string id, string name, string gender, int age, string phone,
     string department, string major, string className,
     int admissionYear, string researchDirection, string supervisor)
-    : Person(id, name, gender, age, phone), // 最派生类初始化虚基类
+    : Person(id, name, gender, age, phone), // 唯一一份人员身份
       Teacher(id, name, gender, age, phone, department, "研究助教", 0),
       Student(id, name, gender, age, phone, department,
               major, className, admissionYear),
@@ -174,19 +183,19 @@ GraduateStudent::GraduateStudent(
 ### 成绩比较和并列排名
 
 ```cpp
+// 成绩比较：成绩降序、同分学号升序，供 std::sort 使用
 bool Grade::operator<(const Grade& other) const {
-    // “小于”表示优先排列，故成绩更高者先输出
     return hundredths != other.hundredths
-        ? hundredths > other.hundredths
-        : studentId < other.studentId;
+        ? hundredths > other.hundredths   // 分数高者排在前面
+        : studentId < other.studentId;    // 同分时按学号稳定排序
 }
-// 排序与名次扫描，values 为 vector<Grade>
+// 排序后扫描：分数变化时名次=下标+1，否则沿用上一名次
 std::sort(values.begin(), values.end());
 int rank = 0, previous = -1;
 for (size_t i = 0; i < values.size(); ++i) {
     const auto& value = values[i];
     if (value.getHundredths() != previous) {
-        rank = static_cast<int>(i) + 1;
+        rank = static_cast<int>(i) + 1;   // 95、95、88 得到 1、1、3
         previous = value.getHundredths();
     }
     // 将当前学生、成绩和 rank 加入结果
@@ -195,28 +204,28 @@ for (size_t i = 0; i < values.size(); ++i) {
 
 比较函数提供确定的顺序，不会给相同分数产生不一致的排序条件。名次只比较整数分数，学号仅决定同分的展示顺序；未录入成绩不加入 values。
 
-### 成绩微调的前置与后置运算符（实验九）
+### 成绩微调的前置与后置运算符
 
 ```cpp
-// 前置 ++/--：先按 0.01 分调整，再返回自身
+// 前置 ++/--：先修改自身，再返回引用，可连续运算
 Grade& operator++() { ++hundredths; return *this; }
 Grade& operator--() { --hundredths; return *this; }
-// 后置 ++/--：先返回调整前的副本，再完成加减
+// 后置 ++/--：先保存修改前的副本，再修改自身
 Grade operator++(int) { Grade before(*this); ++hundredths; return before; }
 Grade operator--(int) { Grade before(*this); --hundredths; return before; }
 ```
 
 成绩以 0.01 分为最小单位，运算符提供整分微调能力：教师把 89.00 分调到 89.01 分后保存，名次按当前成绩重新计算。前置形式返回调整后的引用，后置形式用形参 `int` 区分，先复制一份调整前的对象返回，再修改自身；两种语义由模型测试分别断言。
 
-### 函数模板区间校验（实验十一）
+### 函数模板区间校验
 
 ```cpp
-// 函数模板：年龄、工资、成绩等数值校验对 int、double 复用
+// 函数模板：同一份区间判断逻辑复用于 int、double 等类型
 template <typename T>
 bool inRange(T value, T minValue, T maxValue) {
     return value >= minValue && value <= maxValue;
 }
-// 调用点一：人员年龄必须在最小年龄与 100 之间
+// 调用点一：年龄必须是 最小年龄 到 100 的整数
 !inRange(body.at("age").get<int>(), minimumAge, 100)
 // 调用点二：成绩必须在 0 到 100 分之间
 !inRange(score, 0.0, 100.0)
@@ -229,10 +238,11 @@ bool inRange(T value, T minValue, T maxValue) {
 开户先校验并标准化人员，生成随机盐和密码散列，再获得 Dao 的互斥锁，把人员和绑定账号一起写入临时文件后原子替换；任一步失败都不会留下半个文件。已有人员开户先验证编号存在，重复账号返回冲突错误。
 
 ```cpp
-// 验证个人密码的核心步骤；盐、散列和迭代数来自 accounts
+// 登录校验：用数据文件中保存的盐和迭代次数重新计算散列
 bool matched = schoolcrypto::equal(
     hash, schoolcrypto::derive(password, salt, iterations));
-return found && matched;  // 账号不存在时也执行派生计算
+// 账号不存在时也执行一次派生计算，避免通过响应时间枚举账号
+return found && matched;
 ```
 
 Windows 使用 BCrypt，Ubuntu 使用 OpenSSL 实现相同的 PBKDF2。测试使用 Python hashlib 验证存储结果互通，避免将平台封装当作未经验证的自制算法。会话、Cookie、来源检查和按课程授课关系判断都在 C++ 后端执行。
@@ -240,14 +250,16 @@ Windows 使用 BCrypt，Ubuntu 使用 OpenSSL 实现相同的 PBKDF2。测试使
 ### 文件流保存与回读
 
 ```cpp
+// 文件流导出：先写临时文件，再原子替换目标文件
 {
     std::ofstream stream(temporary, std::ios::binary);
     if (!stream) throw std::runtime_error("无法创建导出文件");
-    stream << result.dump(2);          // 全部业务表的事务快照
+    stream << result.dump(2);          // 全部业务数据的快照
     stream.close();
     if (!stream) throw std::runtime_error("导出文件写入失败");
 }
-std::filesystem::rename(temporary, filename);
+std::filesystem::rename(temporary, filename);  // 原子替换
+// 回读校验：避免把失败的写入报告为成功
 std::ifstream input(filename, std::ios::binary);
 nlohmann::json verified;
 input >> verified;
@@ -274,22 +286,20 @@ if (verified != result)
 | 函数重载 | 无参、有参、复制三种构造函数构成重载集合，按初始化场景自动匹配 |
 | 三种继承方式 | 派生全部采用 public 继承保持"is-a"关系；基类公共字段为 protected，派生类 input 直接访问而外部不可见 |
 
-### 实验知识点运用对照
+### 课程知识点运用对照
 
-| 实验 | 核心知识点 | 系统中的运用 |
-| --- | --- | --- |
-| 一 C++基础知识 | 引用、内联、默认形参、重载、枚举、结构体 | const 引用传参、类内内联访问器、默认形参构造、构造重载、ServiceResult 枚举、Identity 结构体 |
-| 二 类与对象（一） | 类定义、构造/析构、类外实现 | Person 抽象基类与虚析构，成员函数类外实现 |
-| 三 类与对象（二） | 复制构造、深浅复制、初始化列表 | Person 复制构造维护计数；无指针成员浅复制安全的分析；初始化列表 |
-| 四 类与对象（三） | 组合类、构造析构顺序 | OwnedPeople 组合 vector<Person*>，构造取得所有权、析构统一释放 |
-| 五 数据共享与保护 | 静态成员、常成员、友元 | liveCount 静态计数与静态函数、const 成员函数、operator<< 与 Academy 友元 |
-| 六 数组、指针与字符串 | this 指针、动态对象数组、vector、string | setAge 用 this 区分同名形参、new/delete 管理人员对象、vector<Grade>、std::string 全程使用 |
-| 七 继承与派生（一） | public 继承、派生构造顺序、动态创建派生对象 | 派生统一 public 继承，protected 字段供派生类录入，动态创建研究生对象 |
-| 八 继承与派生（二） | 多继承、虚基类、二义性 | GraduateStudent 同时继承 Teacher 和 Student，virtual public Person 共享唯一基类子对象，最派生构造初始化虚基类 |
-| 九 类的多态性 | 虚函数、虚析构、抽象类、运算符重载 | 纯虚 getType/save/display，基类指针多态，Grade 比较与前置后置 ++/-- 运算符 |
-| 十 流类库与输入输出 | 文件流写出与回读 | JSON 全量导出、ifstream 回读比对，5 个 .txt 文件持久化 |
-| 十一 模板与泛型 | 函数模板、vector 容器 | inRange<T> 区间校验、apiAction<Action> 异常封装、vector 排序与迭代器 |
-| 十二 可视化程序开发 | 可视化信息管理 | 浏览器界面 + C++ HTTP 后端 + 文本文件存储完成人员、课程、成绩的可视化管理 |
+| 知识点 | 系统中的运用 |
+| --- | --- |
+| C++ 基础语法 | 引用、内联、默认形参、构造重载、枚举、结构体 |
+| 类与对象 | 抽象基类、三种构造函数、虚析构、复制构造、初始化列表 |
+| 组合与对象成员 | OwnedPeople 组合 vector<Person*>，构造取得所有权、析构统一释放 |
+| 数据共享与保护 | 静态计数与静态函数、const 成员函数、友元函数与友元类 |
+| 指针与动态对象 | this 指针、new/delete、vector、string |
+| 继承与派生 | public 继承、多继承、虚基类、二义性消解 |
+| 多态与运算符重载 | 纯虚函数、虚析构、抽象类、比较运算符与自增自减重载 |
+| 文件流 | JSON 导出、ifstream 回读、5 个 .txt 文件持久化 |
+| 函数模板与泛型 | inRange<T> 区间校验、apiAction<Action> 异常封装、vector 排序 |
+| 可视化程序 | 浏览器界面 + C++ HTTP 后端 + 文本文件存储 |
 
 ## 四 调试与运行结果图
 
@@ -371,7 +381,7 @@ G001 仅看到自己在 C++ 课程的 95 分、1/3 名次和高等数学的“�
 
 ## 五 总结与体会
 
-本设计实现学校人员的统一档案管理、个人账号、课程成绩查询和排名，完成了研究生的多重继承及研究方向、导师保存。系统使用 C++17 处理业务与存储，Web 界面连接真实后端，文本文件持久化保证重启后可继续使用。行政人员、普通工作者、统计、授课权限及服务器部署作为扩展保留。实验课各讲的知识点，从基础的引用、静态成员、组合类，到多继承与虚基类、多态与运算符重载、模板与文件流，均落实到对应模块并有测试覆盖。
+本设计实现学校人员的统一档案管理、个人账号、课程成绩查询和排名，完成了研究生的多重继承及研究方向、导师保存。系统使用 C++17 处理业务与存储，Web 界面连接真实后端，文本文件持久化保证重启后可继续使用。行政人员、普通工作者、统计、授课权限及服务器部署作为扩展保留。课程所学的知识点，从基础的引用、静态成员、组合类，到多继承与虚基类、多态与运算符重载、模板与文件流，均落实到对应模块并有测试覆盖。
 
 类结构设计的关键是区分身份共享和专属资料：虚继承解决研究生的公共人员重复问题，虚函数决定其最终行为，明确的访问器解决部门名称冲突。成绩排名的关键是先定义范围和并列规则，再使用整数表示成绩；只对当前课程的有效记录排序，使未录入、同分和修改后的结果一致。
 

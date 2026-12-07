@@ -16,6 +16,7 @@
 #include <openssl/rand.h>
 #endif
 namespace schoolcrypto {
+// 字节数组转十六进制字符串
 static std::string hex(const unsigned char *bytes, size_t size) {
     const char digits[] = "0123456789abcdef";
     std::string result;
@@ -26,6 +27,7 @@ static std::string hex(const unsigned char *bytes, size_t size) {
     }
     return result;
 }
+// 十六进制字符串转字节数组；长度或字符非法时报错
 static std::vector<unsigned char> unhex(const std::string &value) {
     if (value.size() % 2)
         throw std::runtime_error("Invalid password salt");
@@ -41,6 +43,7 @@ static std::vector<unsigned char> unhex(const std::string &value) {
         result.push_back(static_cast<unsigned char>((digit(value[i]) << 4) | digit(value[i + 1])));
     return result;
 }
+// 生成密码学安全随机数（Windows BCrypt / Linux OpenSSL）
 std::string randomHex(int bytes) {
     std::vector<unsigned char> data(static_cast<size_t>(bytes));
 #ifdef _WIN32
@@ -52,6 +55,7 @@ std::string randomHex(int bytes) {
         throw std::runtime_error("Secure random generator failed");
     return hex(data.data(), data.size());
 }
+// PBKDF2-HMAC-SHA256：迭代 60 万次，返回 32 字节散列的十六进制表示
 std::string derive(const std::string &password, const std::string &saltHex, int iterations) {
     if (iterations < 100000 || iterations > 1000000)
         throw std::runtime_error("Invalid password work factor");
@@ -76,6 +80,7 @@ std::string derive(const std::string &password, const std::string &saltHex, int 
         throw std::runtime_error("Password hashing failed");
     return hex(out, sizeof(out));
 }
+// SHA-256 摘要，用于会话令牌散列
 std::string digest(const std::string &text) {
     unsigned char out[32];
 #ifdef _WIN32
@@ -101,6 +106,7 @@ std::string digest(const std::string &text) {
         throw std::runtime_error("Session hashing failed");
     return hex(out, sizeof(out));
 }
+// 常量时间比较，避免通过响应时间推测密码或令牌
 bool equal(const std::string &a, const std::string &b) {
     if (a.size() != b.size())
         return false;
@@ -109,6 +115,7 @@ bool equal(const std::string &a, const std::string &b) {
         difference |= static_cast<unsigned char>(a[i] ^ b[i]);
     return difference == 0;
 }
+// 密码要求：8–128 个字符、无控制字符、总字节数不超过 512
 bool validPassword(const std::string &password) {
     size_t characters = 0;
     for (unsigned char c : password) {

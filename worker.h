@@ -3,6 +3,7 @@
 
 #include "person.h"
 
+// 普通工作者类：记录部门、岗位和工资，参与教职工工资统计
 class Worker : public Person {
     string department;
     string job;

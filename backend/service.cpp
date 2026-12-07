@@ -10,8 +10,10 @@
 
 using namespace std;
 
+// 业务校验辅助函数：编号、文本、电话与派生对象归一化
 namespace {
 
+// 编号只允许 1–32 位字母、数字、下划线或连字符
 bool validId(const string& id) {
     if (id.empty() || id.size() > 32) return false;
     for (unsigned char c : id)
@@ -20,13 +22,14 @@ bool validId(const string& id) {
     return true;
 }
 
+// 判断 Unicode 空白字符，用于去除首尾空白
 bool whitespace(unsigned int cp) {
     return cp == ' ' || (cp >= 9 && cp <= 13) || cp == 0x85 || cp == 0xA0 ||
            cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 ||
            cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
 }
 
-// 检查严格 UTF-8、去除首尾空白，按字符数限制长度（中文不会按字节截断）。
+// 严格解码 UTF-8、去除首尾空白，并按字符数限制长度（中文不会按字节截断）
 bool normalizedText(const string& input, size_t maximum, bool required, string& output) {
     if (input.size() > maximum * 4 + 64) return false;
     size_t first = string::npos;
@@ -71,6 +74,7 @@ bool normalizedText(const string& input, size_t maximum, bool required, string& 
     return !required || !output.empty();
 }
 
+// 电话号码校验：6–20 位数字，允许开头的 +、配对括号、空格、连字符和小数点
 bool validPhone(const string& phone) {
     if (phone.empty()) return true;
     if (phone.size() > 32) return false;
@@ -87,6 +91,7 @@ bool validPhone(const string& phone) {
     return digits >= 6 && digits <= 20 && parentheses == 0;
 }
 
+// 按实际派生类型复制并归一化人员对象；校验失败返回空指针
 unique_ptr<Person> validatedClone(const Person& proto) {
     const Student* student = dynamic_cast<const Student*>(&proto);
     if (!validId(proto.getId()) || proto.getAge() < (student ? 6 : 18) || proto.getAge() > 100 ||
@@ -139,6 +144,7 @@ unique_ptr<Person> validatedClone(const Person& proto) {
     return unique_ptr<Person>();
 }
 
+// 存储异常统一转换为 SVC_STORAGE_ERROR，由控制器返回 503
 ServiceResult storageFailure(const runtime_error& error) {
     cerr << "[Service] " << error.what() << endl;
     return SVC_STORAGE_ERROR;
@@ -146,9 +152,12 @@ ServiceResult storageFailure(const runtime_error& error) {
 
 } // namespace
 
+// 查询全部人员
 vector<Person*> Service::list() { return dao.all(); }
+// 对外暴露归一化能力，供开户接口复用
 unique_ptr<Person> Service::normalize(const Person& proto) { return validatedClone(proto); }
 
+// 新增人员：校验后写入存储，重复编号返回冲突
 ServiceResult Service::create(const Person& proto) {
     unique_ptr<Person> person = validatedClone(proto);
     if (!person) return SVC_BAD_REQUEST;
@@ -161,6 +170,7 @@ ServiceResult Service::create(const Person& proto) {
     }
 }
 
+// 修改人员：校验新资料、处理编号冲突并同步关联数据
 ServiceResult Service::update(const string& originalId, const Person& proto) {
     if (!validId(originalId)) return SVC_BAD_REQUEST;
     unique_ptr<Person> person = validatedClone(proto);
@@ -174,6 +184,7 @@ ServiceResult Service::update(const string& originalId, const Person& proto) {
     }
 }
 
+// 删除人员：不存在返回 NOT_FOUND
 ServiceResult Service::remove(const string& id) {
     if (!validId(id)) return SVC_BAD_REQUEST;
     try {

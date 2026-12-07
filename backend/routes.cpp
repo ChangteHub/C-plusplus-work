@@ -7,11 +7,14 @@
 #include <map>
 #include <memory>
 using nlohmann::json;
+// HTTP 路由层：请求解析、认证/授权、CSRF 与响应封装
 namespace {
+// 统一 JSON 响应：设置状态码和 Content-Type
 void reply(httplib::Response &res, int status, const json &value) {
     res.status = status;
     res.set_content(value.dump(), "application/json; charset=utf-8");
 }
+// 统一异常处理：冲突 409、参数错误 400、其他存储错误 503
 template <class Action> void action(httplib::Response &res, Action fn) {
     try {
         fn();
@@ -25,6 +28,7 @@ template <class Action> void action(httplib::Response &res, Action fn) {
         reply(res, 503, {{"error", "数据暂时不可用，请稍后重试"}});
     }
 }
+// 解析请求体 JSON，要求必须是对象
 json body(const httplib::Request &req) {
     try {
         auto value = json::parse(req.body);
@@ -35,6 +39,7 @@ json body(const httplib::Request &req) {
         throw std::invalid_argument("JSON 格式不正确");
     }
 }
+// 从 Cookie 中提取 school_session 令牌
 std::string token(const httplib::Request &req) {
     std::string cookies = req.get_header_value("Cookie");
     size_t offset = 0;
@@ -50,10 +55,12 @@ std::string token(const httplib::Request &req) {
     }
     return "";
 }
+// 判断是否经过 HTTPS 反向代理，决定 Cookie 是否加 Secure
 bool secure(const httplib::Request &req) {
     return (req.remote_addr == "127.0.0.1" || req.remote_addr == "::1") &&
            req.get_header_value("X-Forwarded-Proto") == "https";
 }
+// 设置会话 Cookie：HttpOnly、SameSite=Strict，HTTPS 下加 Secure
 void cookie(httplib::Response &res, const httplib::Request &req, const std::string &value) {
     res.set_header("Set-Cookie",
                    "school_session=" + value + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
@@ -61,6 +68,7 @@ void cookie(httplib::Response &res, const httplib::Request &req, const std::stri
                        (secure(req) ? "; Secure" : ""));
 }
 } // namespace
+// 注册全部业务路由；前置处理器统一完成认证、授权和请求来源校验
 void registerAcademyRoutes(httplib::Server &server, Dao &dao, Academy &academy,
                            const std::string &username, const std::string &password,
                            const std::string &dataDir) {

@@ -19,15 +19,18 @@
 
 using nlohmann::json;
 
+// 读取环境变量；未设置或为空时使用默认值
 static std::string envOr(const char* key, const char* fallback) {
     const char* value = std::getenv(key);
     return value && *value ? value : fallback;
 }
+// 发送 JSON 响应并设置字符集
 static void sendJson(httplib::Response& res, int status, const json& body) {
     res.status = status;
     res.set_content(body.dump(), "application/json; charset=utf-8");
 }
 // Owns every returned pointer even when serialization throws.
+// RAII 包装：即使序列化抛异常，也会释放所有人员对象
 struct OwnedPeople {
     std::vector<Person*> people;
     explicit OwnedPeople(std::vector<Person*> value) : people(std::move(value)) {}
@@ -35,6 +38,7 @@ struct OwnedPeople {
     OwnedPeople(const OwnedPeople&) = delete;
     OwnedPeople& operator=(const OwnedPeople&) = delete;
 };
+// 把业务结果枚举映射为 HTTP 状态码和错误信息
 static void sendServiceResult(httplib::Response& res, ServiceResult result, int success = 200) {
     switch (result) {
         case SVC_OK: sendJson(res, success, {{"ok", true}}); break;
@@ -45,6 +49,7 @@ static void sendServiceResult(httplib::Response& res, ServiceResult result, int 
         default: sendJson(res, 500, {{"error", "服务器内部错误"}}); break;
     }
 }
+// 函数模板：统一捕获 JSON/参数/存储异常，避免每个接口重复 try/catch
 template <typename Action>
 static void apiAction(httplib::Response& res, Action action) {
     try { action(); }
@@ -58,6 +63,7 @@ static void apiAction(httplib::Response& res, Action action) {
         sendJson(res, 503, {{"error", "数据库暂时不可用，请稍后重试"}});
     }
 }
+// 程序入口：读取配置、打开数据目录、装配服务并监听端口
 int main() {
     try {
         const auto host = envOr("SCHOOL_HOST", "127.0.0.1");

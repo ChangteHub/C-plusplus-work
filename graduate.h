@@ -3,6 +3,9 @@
 #include "student.h"
 #include "teacher.h"
 
+// 研究生类：同时继承教师与学生，形成菱形继承；
+// Teacher/Student 均虚继承 Person，因此研究生只有一份人员身份，
+// 由最派生类构造函数直接初始化虚基类。
 // 菱形继承：Teacher/Student 虚继承 Person，研究生只有一份人员身份。
 class GraduateStudent : public Teacher, public Student {
     string researchDirection;

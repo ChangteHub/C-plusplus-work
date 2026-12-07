@@ -3,7 +3,7 @@
 
 #include "person.h"
 
-// 行政人员类
+// 行政人员类：在公共身份之外记录部门、职务和工资
 class AdminStaff : public Person {
 private:
     string department;  // 所属部门

@@ -16,7 +16,7 @@ echo.
 echo 正在启动学校人员管理系统...
 echo 本机访问: http://localhost:%SCHOOL_PORT%
 echo 监听地址: %SCHOOL_HOST%:%SCHOOL_PORT%
-echo 数据保存到 SQLite 数据库，默认文件为项目目录下的 school.db。
+echo 数据保存到项目目录下的 data 目录（5 个 .txt 文件）。
 echo 按 Ctrl+C 停止服务。请保持此窗口运行。
 echo.
 build\server.exe

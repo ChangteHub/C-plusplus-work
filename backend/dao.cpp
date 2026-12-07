@@ -1,233 +1,358 @@
 #include "dao.h"
-#include "teacher.h"
 #include "adminstaff.h"
-#include "student.h"
 #include "graduate.h"
+#include "student.h"
+#include "teacher.h"
 #include "worker.h"
-#include <sqlite3.h>
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <set>
+#include <sstream>
 
 using namespace std;
+namespace fs = std::filesystem;
 
 namespace {
 
-runtime_error storageError(sqlite3* db, const string& operation) {
-    return runtime_error("SQLite " + operation + ": " +
-                         (db ? sqlite3_errmsg(db) : "database is not open"));
-}
+const char* kPeople = "people.txt";
+const char* kAccounts = "accounts.txt";
+const char* kSessions = "sessions.txt";
+const char* kCourses = "courses.txt";
+const char* kGrades = "grades.txt";
 
-sqlite3* requireOpen(void* handle, bool opened) {
-    if (!handle || !opened) throw runtime_error("SQLite database is not open");
-    return static_cast<sqlite3*>(handle);
-}
-
-class Statement {
-    sqlite3* db;
-    sqlite3_stmt* stmt;
-public:
-    Statement(sqlite3* handle, const char* sql) : db(handle), stmt(NULL) {
-        if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-            runtime_error error = storageError(db, "prepare failed");
-            if (stmt) sqlite3_finalize(stmt);
-            throw error;
-        }
-    }
-    ~Statement() { sqlite3_finalize(stmt); }
-    sqlite3_stmt* get() const { return stmt; }
-    void checkBind(int result) {
-        if (result != SQLITE_OK) throw storageError(db, "bind failed");
-    }
-    void text(int index, const string& value) {
-        checkBind(sqlite3_bind_text(stmt, index, value.data(),
-                                  static_cast<int>(value.size()), SQLITE_TRANSIENT));
-    }
-    void integer(int index, int value) {
-        checkBind(sqlite3_bind_int(stmt, index, value));
-    }
-    void real(int index, double value) {
-        checkBind(sqlite3_bind_double(stmt, index, value));
-    }
-private:
-    Statement(const Statement&) = delete;
-    Statement& operator=(const Statement&) = delete;
-};
-
-void execute(sqlite3* handle, const char* sql) {
-    char* error = NULL;
-    if (sqlite3_exec(handle, sql, NULL, NULL, &error) != SQLITE_OK) {
-        string detail = error ? error : sqlite3_errmsg(handle);
-        sqlite3_free(error);
-        throw runtime_error("SQLite initialization failed: " + detail);
-    }
-}
-
-string colText(sqlite3_stmt* stmt, int column) {
-    const unsigned char* value = sqlite3_column_text(stmt, column);
-    return value ? string(reinterpret_cast<const char*>(value),
-                          sqlite3_column_bytes(stmt, column)) : string();
-}
-
-Person* rowToPerson(sqlite3_stmt* stmt) {
-    string type = colText(stmt, 0);
-    string id = colText(stmt, 1);
-    string name = colText(stmt, 2);
-    string gender = colText(stmt, 3);
-    int age = sqlite3_column_int(stmt, 4);
-    string phone = colText(stmt, 5);
-    string department = colText(stmt, 6);
-    double salary = sqlite3_column_double(stmt, 9);
-    if (type == "Teacher")
-        return new Teacher(id, name, gender, age, phone, department,
-                           colText(stmt, 7), salary);
-    if (type == "Admin")
-        return new AdminStaff(id, name, gender, age, phone, department,
-                              colText(stmt, 8), salary);
-    if (type == "Student")
-        return new Undergraduate(id, name, gender, age, phone, department,
-                           colText(stmt, 10), colText(stmt, 11), sqlite3_column_int(stmt, 12));
-    if (type == "Worker")
-        return new Worker(id, name, gender, age, phone, department, colText(stmt, 13), salary);
-    if (type == "Graduate")
-        return new GraduateStudent(id, name, gender, age, phone, department, colText(stmt, 10),
-            colText(stmt, 11), sqlite3_column_int(stmt, 12), colText(stmt, 14), colText(stmt, 15));
-    throw runtime_error("SQLite contains an unsupported personnel type");
-}
-
-const char* SELECT_COLS =
-    "SELECT type,id,name,gender,age,phone,department,title,position,salary,"
-    "major,class_name,admission_year,job,research_direction,supervisor FROM people";
-
-void migrateSchema(sqlite3* handle) {
-    // 先核对旧字段，再在事务内补充新字段；原有记录和主键不变。
-    {
-        Statement originalSchema(handle,
-            "SELECT type,id,name,gender,age,phone,department,title,position,salary FROM people");
-    }
-    execute(handle, "BEGIN IMMEDIATE");
+long long parseInteger(const string& text, const char* field) {
+    size_t used = 0;
     try {
-        set<string> columns;
-        {
-            Statement info(handle, "PRAGMA table_info(people)");
-            int status;
-            while ((status = sqlite3_step(info.get())) == SQLITE_ROW)
-                columns.insert(colText(info.get(), 1));
-            if (status != SQLITE_DONE) throw storageError(handle, "schema read failed");
-        }
-        if (!columns.count("major"))
-            execute(handle, "ALTER TABLE people ADD COLUMN major TEXT NOT NULL DEFAULT ''");
-        if (!columns.count("class_name"))
-            execute(handle, "ALTER TABLE people ADD COLUMN class_name TEXT NOT NULL DEFAULT ''");
-        if (!columns.count("admission_year"))
-            execute(handle, "ALTER TABLE people ADD COLUMN admission_year INTEGER NOT NULL DEFAULT 0");
-        if (!columns.count("job"))
-            execute(handle, "ALTER TABLE people ADD COLUMN job TEXT NOT NULL DEFAULT ''");
-        if (!columns.count("research_direction"))
-            execute(handle, "ALTER TABLE people ADD COLUMN research_direction TEXT NOT NULL DEFAULT ''");
-        if (!columns.count("supervisor"))
-            execute(handle, "ALTER TABLE people ADD COLUMN supervisor TEXT NOT NULL DEFAULT ''");
-        Statement schemaCheck(handle, SELECT_COLS);
-        execute(handle, "COMMIT");
+        long long value = stoll(text, &used);
+        if (used != text.size()) throw invalid_argument("");
+        return value;
     } catch (...) {
-        sqlite3_exec(handle, "ROLLBACK", NULL, NULL, NULL);
-        throw;
+        throw runtime_error(string("存储文件的整数字段无效: ") + field);
     }
 }
 
-void bindPerson(Statement& stmt, Person* person) {
-    if (!person) throw invalid_argument("Cannot persist a null person");
-    const Teacher* teacher = dynamic_cast<const Teacher*>(person);
-    const AdminStaff* admin = dynamic_cast<const AdminStaff*>(person);
-    const Student* student = dynamic_cast<const Student*>(person);
-    const Worker* worker = dynamic_cast<const Worker*>(person);
-    const GraduateStudent* graduate = dynamic_cast<const GraduateStudent*>(person);
-    if (!teacher && !admin && !student && !worker) throw invalid_argument("Unsupported personnel type");
-    stmt.text(1, graduate ? "Graduate" : teacher ? "Teacher" : admin ? "Admin" : student ? "Student" : "Worker");
-    stmt.text(2, person->getId());
-    stmt.text(3, person->getName());
-    stmt.text(4, person->getGender());
-    stmt.integer(5, person->getAge());
-    stmt.text(6, person->getPhone());
-    stmt.text(7, graduate ? graduate->getDepartment() : teacher ? teacher->getDepartment() : admin ? admin->getDepartment() :
-                 student ? student->getDepartment() : worker->getDepartment());
-    stmt.text(8, teacher && !graduate ? teacher->getTitle() : "");
-    stmt.text(9, admin ? admin->getPosition() : "");
-    stmt.real(10, person->getSalary());
-    stmt.text(11, student ? student->getMajor() : "");
-    stmt.text(12, student ? student->getClassName() : "");
-    stmt.integer(13, student ? student->getAdmissionYear() : 0);
-    stmt.text(14, worker ? worker->getJob() : "");
-    stmt.text(15, graduate ? graduate->getResearchDirection() : "");
-    stmt.text(16, graduate ? graduate->getSupervisor() : "");
+double parseNumber(const string& text, const char* field) {
+    size_t used = 0;
+    try {
+        double value = stod(text, &used);
+        if (used != text.size()) throw invalid_argument("");
+        return value;
+    } catch (...) {
+        throw runtime_error(string("存储文件的数字字段无效: ") + field);
+    }
 }
 
-void checkWrite(sqlite3* handle, int result) {
-    if (result == SQLITE_DONE) return;
-    int extended = sqlite3_extended_errcode(handle);
-    if (extended == SQLITE_CONSTRAINT_PRIMARYKEY || extended == SQLITE_CONSTRAINT_UNIQUE)
-        throw DaoDuplicateError("Personnel ID already exists");
-    throw storageError(handle, "write failed");
+string fieldAt(const vector<string>& fields, size_t index, const string& fallback = "") {
+    return index < fields.size() ? fields[index] : fallback;
 }
 
-} // namespace
+}  // namespace
 
-Dao::Dao() : db(NULL), opened(false) {}
+Dao::Dao() = default;
 Dao::~Dao() { close(); }
 
-bool Dao::open(const string& path) {
-    lock_guard<mutex> lock(dbMutex);
-    sqlite3* handle = NULL;
-    if (sqlite3_open_v2(path.c_str(), &handle,
-                        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
-                        NULL) != SQLITE_OK) {
-        runtime_error error = storageError(handle, "open failed");
-        if (handle) sqlite3_close_v2(handle);
-        throw error;
+string Dao::path(const string& name) const {
+    return (fs::path(dir) / name).string();
+}
+
+void Dao::ensureFiles() {
+    for (const char* name : {kPeople, kAccounts, kSessions, kCourses, kGrades}) {
+        string file = path(name);
+        if (!fs::exists(file)) {
+            ofstream create(file, ios::binary);
+            if (!create) throw runtime_error("无法创建存储文件: " + file);
+        }
     }
-    try {
-        if (sqlite3_extended_result_codes(handle, 1) != SQLITE_OK ||
-            sqlite3_busy_timeout(handle, 5000) != SQLITE_OK)
-            throw storageError(handle, "configuration failed");
-        execute(handle, "PRAGMA journal_mode=WAL;");
-        execute(handle, "PRAGMA synchronous=NORMAL;");
-        execute(handle, "PRAGMA foreign_keys=ON;");
-        execute(handle,
-            "CREATE TABLE IF NOT EXISTS people ("
-            "type TEXT NOT NULL,id TEXT PRIMARY KEY,name TEXT,gender TEXT,"
-            "age INTEGER,phone TEXT,department TEXT,title TEXT,position TEXT,salary REAL);");
-        // 提前验证已有数据库的列兼容性，防止服务启动后才发现损坏/旧表问题。
-        migrateSchema(handle);
-    } catch (...) {
-        sqlite3_close_v2(handle);
-        throw;
+}
+
+bool Dao::open(const string& directory) {
+    lock_guard<mutex> guard(dbMutex);
+    error_code error;
+    if (fs::exists(directory)) {
+        if (!fs::is_directory(directory)) throw runtime_error("数据目录不可用: " + directory);
+    } else {
+        fs::create_directories(directory, error);
+        if (error) throw runtime_error("无法创建数据目录: " + directory + " (" + error.message() + ")");
     }
-    if (db) sqlite3_close_v2(static_cast<sqlite3*>(db));
-    db = handle;
-    opened = true;
+    dir = directory;
+    ensureFiles();
+    validateFiles();
+    // 旧版本只有 10 个字段，启动时统一补齐为 16 个字段并回写。
+    auto legacy = readLines(kPeople);
+    bool migration = false;
+    vector<string> normalized;
+    for (const auto& line : legacy) {
+        if (splitLine(line).size() != 16) migration = true;
+        unique_ptr<Person> person(personFromLine(line));
+        normalized.push_back(personToLine(*person));
+    }
+    if (migration) writeLines(kPeople, normalized);
     return true;
 }
 
 void Dao::close() {
-    lock_guard<mutex> lock(dbMutex);
-    if (db) sqlite3_close_v2(static_cast<sqlite3*>(db));
-    db = NULL;
-    opened = false;
+    lock_guard<mutex> guard(dbMutex);
+    dir.clear();
+}
+
+bool Dao::validUtf8(const string& text) {
+    size_t i = 0;
+    while (i < text.size()) {
+        unsigned char lead = static_cast<unsigned char>(text[i++]);
+        size_t extra = 0;
+        unsigned int cp = 0, minimum = 0;
+        if (lead < 0x80) continue;
+        if (lead >= 0xC2 && lead <= 0xDF) { cp = lead & 0x1F; extra = 1; minimum = 0x80; }
+        else if (lead >= 0xE0 && lead <= 0xEF) { cp = lead & 0x0F; extra = 2; minimum = 0x800; }
+        else if (lead >= 0xF0 && lead <= 0xF4) { cp = lead & 0x07; extra = 3; minimum = 0x10000; }
+        else return false;
+        if (extra > text.size() - i) return false;
+        while (extra--) {
+            unsigned char next = static_cast<unsigned char>(text[i++]);
+            if ((next & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (next & 0x3F);
+        }
+        if (cp < minimum || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+    }
+    return true;
+}
+
+string Dao::escapeField(const string& text) {
+    string result;
+    result.reserve(text.size() + 8);
+    for (char c : text) {
+        switch (c) {
+            case '\\': result += "\\\\"; break;
+            case '|': result += "\\|"; break;
+            case '\n': result += "\\n"; break;
+            case '\r': result += "\\r"; break;
+            default: result += c;
+        }
+    }
+    return result;
+}
+
+string Dao::unescapeField(const string& text) {
+    string result;
+    result.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '\\') {
+            result += text[i];
+            continue;
+        }
+        if (++i >= text.size()) throw runtime_error("存储文件包含无效转义");
+        switch (text[i]) {
+            case '\\': result += '\\'; break;
+            case '|': result += '|'; break;
+            case 'n': result += '\n'; break;
+            case 'r': result += '\r'; break;
+            default: throw runtime_error("存储文件包含无效转义");
+        }
+    }
+    return result;
+}
+
+vector<string> Dao::splitLine(const string& line) {
+    vector<string> fields;
+    string current;
+    for (size_t i = 0; i < line.size(); ++i) {
+        char c = line[i];
+        if (c == '\\' && i + 1 < line.size()) {
+            current += c;
+            current += line[++i];
+        } else if (c == '|') {
+            fields.push_back(unescapeField(current));
+            current.clear();
+        } else {
+            current += c;
+        }
+    }
+    fields.push_back(unescapeField(current));
+    return fields;
+}
+
+string Dao::formatDouble(double value) {
+    if (!std::isfinite(value)) throw runtime_error("存储文件包含非有限数值");
+    char buffer[64];
+    auto result = to_chars(buffer, buffer + sizeof(buffer), value);
+    if (result.ec != errc()) throw runtime_error("无法格式化浮点数");
+    return string(buffer, result.ptr);
+}
+
+vector<string> Dao::personFields(const Person& person) {
+    const auto* graduate = dynamic_cast<const GraduateStudent*>(&person);
+    const auto* teacher = dynamic_cast<const Teacher*>(&person);
+    const auto* admin = dynamic_cast<const AdminStaff*>(&person);
+    const auto* student = dynamic_cast<const Student*>(&person);
+    const auto* worker = dynamic_cast<const Worker*>(&person);
+    if (!graduate && !teacher && !admin && !student && !worker)
+        throw runtime_error("不支持的人员类别");
+
+    auto department = [&]() -> string {
+        if (graduate) return graduate->getDepartment();
+        if (teacher) return teacher->getDepartment();
+        if (admin) return admin->getDepartment();
+        if (student) return student->getDepartment();
+        return worker->getDepartment();
+    }();
+    string type = graduate ? "Graduate" : teacher ? "Teacher" : admin ? "Admin"
+                 : student ? "Student" : "Worker";
+    string title = teacher && !graduate ? teacher->getTitle() : "";
+    string position = admin ? admin->getPosition() : "";
+    string major = student ? student->getMajor() : "";
+    string className = student ? student->getClassName() : "";
+    string admission = student ? to_string(student->getAdmissionYear()) : "0";
+    string job = worker ? worker->getJob() : "";
+    string research = graduate ? graduate->getResearchDirection() : "";
+    string supervisor = graduate ? graduate->getSupervisor() : "";
+
+    return {type, person.getId(), person.getName(), person.getGender(),
+            to_string(person.getAge()), person.getPhone(), department, title, position,
+            formatDouble(person.getSalary()), major, className, admission, job, research,
+            supervisor};
+}
+
+string Dao::personToLine(const Person& person) {
+    vector<string> fields = personFields(person);
+    string line;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if (i) line += '|';
+        line += escapeField(fields[i]);
+    }
+    return line;
+}
+
+Person* Dao::personFromLine(const string& line) {
+    if (!validUtf8(line)) throw runtime_error("存储文件包含无效 UTF-8");
+    vector<string> f = splitLine(line);
+    if (f.empty() || f[0].empty()) throw runtime_error("人员记录为空");
+    const string& type = f[0];
+    auto text = [&](size_t index) { return fieldAt(f, index); };
+    int age = static_cast<int>(parseInteger(text(4), "age"));
+    double salary = text(9).empty() ? 0.0 : parseNumber(text(9), "salary");
+    int year = text(12).empty() ? 0 : static_cast<int>(parseInteger(text(12), "admission_year"));
+
+    if (type == "Teacher")
+        return new Teacher(text(1), text(2), text(3), age, text(5), text(6), text(7), salary);
+    if (type == "Admin")
+        return new AdminStaff(text(1), text(2), text(3), age, text(5), text(6), text(8), salary);
+    if (type == "Student")
+        return new Undergraduate(text(1), text(2), text(3), age, text(5), text(6), text(10),
+                                 text(11), year);
+    if (type == "Graduate")
+        return new GraduateStudent(text(1), text(2), text(3), age, text(5), text(6), text(10),
+                                   text(11), year, text(14), text(15));
+    if (type == "Worker")
+        return new Worker(text(1), text(2), text(3), age, text(5), text(6), text(13), salary);
+    throw runtime_error("存储文件包含未知人员类别: " + type);
+}
+
+vector<string> Dao::readLines(const string& name) const {
+    string file = (fs::path(dir) / name).string();
+    if (!fs::exists(file)) throw runtime_error("存储文件不存在: " + name);
+    if (!fs::is_regular_file(file)) throw runtime_error("存储路径不是文件: " + name);
+    ifstream input(file, ios::binary);
+    if (!input) throw runtime_error("无法读取存储文件: " + name);
+    string data((istreambuf_iterator<char>(input)), istreambuf_iterator<char>());
+    if (!validUtf8(data)) throw runtime_error("存储文件包含无效 UTF-8: " + name);
+    vector<string> lines;
+    string current;
+    for (char c : data) {
+        if (c == '\r') continue;
+        if (c == '\n') {
+            if (!current.empty()) lines.push_back(current);
+            current.clear();
+        } else {
+            current += c;
+        }
+    }
+    if (!current.empty()) lines.push_back(current);
+    return lines;
+}
+
+void Dao::writeLines(const string& name, const vector<string>& lines) const {
+    string file = (fs::path(dir) / name).string();
+    string temporary = file + ".tmp";
+    {
+        ofstream output(temporary, ios::binary | ios::trunc);
+        if (!output) throw runtime_error("无法写入存储文件: " + name);
+        for (const auto& line : lines) output << line << '\n';
+        output.close();
+        if (!output) throw runtime_error("存储文件写入失败: " + name);
+    }
+    error_code error;
+#ifdef _WIN32
+    fs::remove(file, error);
+    error.clear();
+#endif
+    fs::rename(temporary, file, error);
+    if (error) {
+        fs::remove(file, error);
+        error.clear();
+        fs::rename(temporary, file, error);
+        if (error) throw runtime_error("替换存储文件失败: " + name + " (" + error.message() + ")");
+    }
+}
+
+void Dao::validateFiles() const {
+    auto people = readLines(kPeople);
+    set<string> ids;
+    for (const auto& line : people) {
+        unique_ptr<Person> person(personFromLine(line));
+        if (!ids.insert(person->getId()).second)
+            throw runtime_error("人员文件中存在重复编号: " + person->getId());
+    }
+    auto accounts = readLines(kAccounts);
+    set<string> accountIds;
+    for (const auto& line : accounts) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("账号文件字段不足");
+        if (f[0].empty() || f[1].empty() || f[2].empty())
+            throw runtime_error("账号文件字段为空");
+        parseInteger(f[3], "iterations");
+        if (!accountIds.insert(f[0]).second)
+            throw runtime_error("账号文件中存在重复编号: " + f[0]);
+    }
+    for (const auto& line : readLines(kSessions)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("会话文件字段不足");
+        parseInteger(f[2], "is_admin");
+        parseInteger(f[3], "expires");
+    }
+    set<string> courseIds;
+    for (const auto& line : readLines(kCourses)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("课程文件字段不足");
+        if (f[0].empty() || f[1].empty()) throw runtime_error("课程文件字段为空");
+        parseInteger(f[2], "credit_hundredths");
+        if (!courseIds.insert(f[0]).second)
+            throw runtime_error("课程文件中存在重复编号: " + f[0]);
+    }
+    set<string> gradeKeys;
+    for (const auto& line : readLines(kGrades)) {
+        auto f = splitLine(line);
+        if (f.size() < 3) throw runtime_error("成绩文件字段不足");
+        parseInteger(f[2], "score_hundredths");
+        string key = f[0] + "|" + f[1];
+        if (!gradeKeys.insert(key).second) throw runtime_error("成绩文件中存在重复记录");
+    }
+}
+
+void Dao::checkHealth() {
+    lock_guard<mutex> guard(dbMutex);
+    validateFiles();
 }
 
 vector<Person*> Dao::all() {
-    lock_guard<mutex> lock(dbMutex);
-    sqlite3* handle = requireOpen(db, opened);
-    string sql = string(SELECT_COLS) + " ORDER BY id";
-    Statement stmt(handle, sql.c_str());
+    lock_guard<mutex> guard(dbMutex);
     vector<Person*> result;
     try {
-        int status;
-        while ((status = sqlite3_step(stmt.get())) == SQLITE_ROW) {
-            unique_ptr<Person> person(rowToPerson(stmt.get()));
-            result.push_back(person.get());
-            person.release();
-        }
-        if (status != SQLITE_DONE) throw storageError(handle, "read failed");
+        for (const auto& line : readLines(kPeople)) result.push_back(personFromLine(line));
     } catch (...) {
         for (Person* person : result) delete person;
         throw;
@@ -236,80 +361,543 @@ vector<Person*> Dao::all() {
 }
 
 Person* Dao::findById(const string& id) {
-    lock_guard<mutex> lock(dbMutex);
-    sqlite3* handle = requireOpen(db, opened);
-    string sql = string(SELECT_COLS) + " WHERE id=?1";
-    Statement stmt(handle, sql.c_str());
-    stmt.text(1, id);
-    int status = sqlite3_step(stmt.get());
-    if (status == SQLITE_DONE) return NULL;
-    if (status != SQLITE_ROW) throw storageError(handle, "read failed");
-    unique_ptr<Person> person(rowToPerson(stmt.get()));
-    if (sqlite3_step(stmt.get()) != SQLITE_DONE)
-        throw storageError(handle, "read failed");
-    return person.release();
+    lock_guard<mutex> guard(dbMutex);
+    for (const auto& line : readLines(kPeople)) {
+        unique_ptr<Person> person(personFromLine(line));
+        if (person->getId() == id) return person.release();
+    }
+    return nullptr;
 }
 
 bool Dao::exists(const string& id) {
-    lock_guard<mutex> lock(dbMutex);
-    sqlite3* handle = requireOpen(db, opened);
-    Statement stmt(handle, "SELECT 1 FROM people WHERE id=?1");
-    stmt.text(1, id);
-    int status = sqlite3_step(stmt.get());
-    if (status == SQLITE_ROW) return true;
-    if (status == SQLITE_DONE) return false;
-    throw storageError(handle, "read failed");
+    unique_ptr<Person> person(findById(id));
+    return person != nullptr;
 }
 
 bool Dao::insert(Person* person) {
-    lock_guard<mutex> lock(dbMutex);
-    return insertUnlocked(person);
-}
-bool Dao::insertUnlocked(Person* person) {
-    sqlite3* handle = requireOpen(db, opened);
-    Statement stmt(handle,
-        "INSERT INTO people(type,id,name,gender,age,phone,department,title,position,salary,"
-        "major,class_name,admission_year,job,research_direction,supervisor) "
-        "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)");
-    bindPerson(stmt, person);
-    checkWrite(handle, sqlite3_step(stmt.get()));
+    if (!person) throw invalid_argument("不能保存空对象");
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kPeople);
+    for (const auto& line : lines) {
+        unique_ptr<Person> existing(personFromLine(line));
+        if (existing->getId() == person->getId())
+            throw DaoDuplicateError("Personnel ID already exists");
+    }
+    lines.push_back(personToLine(*person));
+    writeLines(kPeople, lines);
     return true;
 }
 
 bool Dao::update(const string& originalId, Person* person) {
-    lock_guard<mutex> lock(dbMutex);
-    sqlite3* handle = requireOpen(db, opened);
-    execute(handle, "BEGIN IMMEDIATE");
-    try {
-    Statement stmt(handle,
-        "UPDATE people SET type=?1,id=?2,name=?3,gender=?4,age=?5,phone=?6,"
-        "department=?7,title=?8,position=?9,salary=?10,major=?11,class_name=?12,"
-        "admission_year=?13,job=?14,research_direction=?15,supervisor=?16 WHERE id=?17");
-    bindPerson(stmt, person);
-    stmt.text(17, originalId);
-    checkWrite(handle, sqlite3_step(stmt.get()));
-    bool changed = sqlite3_changes(handle) > 0;
-    // 变更编号由外键级联；变更身份时清理不适用的课程关联。
-    Statement academicSchema(handle,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='grades'");
-    if (sqlite3_step(academicSchema.get()) == SQLITE_ROW && changed) {
-        if (!dynamic_cast<Student*>(person)) {
-            Statement grades(handle,"DELETE FROM grades WHERE student_id=?1");
-            grades.text(1,person->getId()); checkWrite(handle,sqlite3_step(grades.get()));
-        }
-        if (!dynamic_cast<Teacher*>(person)) {
-            Statement courses(handle,"UPDATE courses SET teacher_id=NULL WHERE teacher_id=?1");
-            courses.text(1,person->getId()); checkWrite(handle,sqlite3_step(courses.get()));
+    if (!person) throw invalid_argument("不能保存空对象");
+    lock_guard<mutex> guard(dbMutex);
+    auto peopleLines = readLines(kPeople);
+    size_t index = peopleLines.size();
+    for (size_t i = 0; i < peopleLines.size(); ++i) {
+        unique_ptr<Person> existing(personFromLine(peopleLines[i]));
+        if (existing->getId() == originalId) {
+            index = i;
+        } else if (existing->getId() == person->getId()) {
+            throw DaoDuplicateError("Personnel ID already exists");
         }
     }
-    execute(handle,"COMMIT"); return changed;
-    } catch (...) { sqlite3_exec(handle,"ROLLBACK",NULL,NULL,NULL); throw; }
+    if (index == peopleLines.size()) return false;
+
+    const string newId = person->getId();
+    const bool idChanged = newId != originalId;
+    peopleLines[index] = personToLine(*person);
+
+    auto accounts = readLines(kAccounts);
+    vector<string> accountLines;
+    for (const auto& line : accounts) {
+        auto f = splitLine(line);
+        if (idChanged && f.size() >= 1 && f[0] == originalId) f[0] = newId;
+        string rebuilt;
+        for (size_t i = 0; i < f.size(); ++i) {
+            if (i) rebuilt += '|';
+            rebuilt += escapeField(f[i]);
+        }
+        accountLines.push_back(rebuilt);
+    }
+
+    auto sessions = readLines(kSessions);
+    vector<string> sessionLines;
+    for (const auto& line : sessions) {
+        auto f = splitLine(line);
+        if (idChanged && f.size() >= 2 && !f[1].empty() && f[1] == originalId) f[1] = newId;
+        string rebuilt;
+        for (size_t i = 0; i < f.size(); ++i) {
+            if (i) rebuilt += '|';
+            rebuilt += escapeField(f[i]);
+        }
+        sessionLines.push_back(rebuilt);
+    }
+
+    const bool student = dynamic_cast<Student*>(person) != nullptr;
+    const bool teacher = dynamic_cast<Teacher*>(person) != nullptr;
+
+    auto courses = readLines(kCourses);
+    vector<string> courseLines;
+    for (const auto& line : courses) {
+        auto f = splitLine(line);
+        if (idChanged && f.size() >= 4 && !f[3].empty() && f[3] == originalId) f[3] = newId;
+        if (!teacher && f.size() >= 4 && !f[3].empty() && f[3] == newId) f[3].clear();
+        string rebuilt;
+        for (size_t i = 0; i < f.size(); ++i) {
+            if (i) rebuilt += '|';
+            rebuilt += escapeField(f[i]);
+        }
+        courseLines.push_back(rebuilt);
+    }
+
+    auto grades = readLines(kGrades);
+    vector<string> gradeLines;
+    for (const auto& line : grades) {
+        auto f = splitLine(line);
+        if (idChanged && f.size() >= 2 && f[1] == originalId) f[1] = newId;
+        if (!student && f.size() >= 2 && f[1] == newId) continue;
+        string rebuilt;
+        for (size_t i = 0; i < f.size(); ++i) {
+            if (i) rebuilt += '|';
+            rebuilt += escapeField(f[i]);
+        }
+        gradeLines.push_back(rebuilt);
+    }
+
+    writeLines(kPeople, peopleLines);
+    writeLines(kAccounts, accountLines);
+    writeLines(kSessions, sessionLines);
+    writeLines(kCourses, courseLines);
+    writeLines(kGrades, gradeLines);
+    return true;
 }
 
 bool Dao::remove(const string& id) {
-    lock_guard<mutex> lock(dbMutex);
-    sqlite3* handle = requireOpen(db, opened);
-    Statement stmt(handle, "DELETE FROM people WHERE id=?1");
-    stmt.text(1, id);
-    checkWrite(handle, sqlite3_step(stmt.get()));
-    return sqlite3_changes(handle) > 0;
+    lock_guard<mutex> guard(dbMutex);
+    auto peopleLines = readLines(kPeople);
+    size_t index = peopleLines.size();
+    for (size_t i = 0; i < peopleLines.size(); ++i) {
+        unique_ptr<Person> person(personFromLine(peopleLines[i]));
+        if (person->getId() == id) { index = i; break; }
+    }
+    if (index == peopleLines.size()) return false;
+    peopleLines.erase(peopleLines.begin() + static_cast<long>(index));
+
+    auto accounts = readLines(kAccounts);
+    vector<string> accountLines;
+    for (const auto& line : accounts) {
+        auto f = splitLine(line);
+        if (!f.empty() && f[0] == id) continue;
+        accountLines.push_back(line);
+    }
+    auto sessions = readLines(kSessions);
+    vector<string> sessionLines;
+    for (const auto& line : sessions) {
+        auto f = splitLine(line);
+        if (f.size() >= 2 && f[1] == id) continue;
+        sessionLines.push_back(line);
+    }
+    auto courses = readLines(kCourses);
+    vector<string> courseLines;
+    for (const auto& line : courses) {
+        auto f = splitLine(line);
+        if (f.size() >= 4 && f[3] == id) f[3].clear();
+        string rebuilt;
+        for (size_t i = 0; i < f.size(); ++i) {
+            if (i) rebuilt += '|';
+            rebuilt += escapeField(f[i]);
+        }
+        courseLines.push_back(rebuilt);
+    }
+    auto grades = readLines(kGrades);
+    vector<string> gradeLines;
+    for (const auto& line : grades) {
+        auto f = splitLine(line);
+        if (f.size() >= 2 && f[1] == id) continue;
+        gradeLines.push_back(line);
+    }
+
+    writeLines(kPeople, peopleLines);
+    writeLines(kAccounts, accountLines);
+    writeLines(kSessions, sessionLines);
+    writeLines(kCourses, courseLines);
+    writeLines(kGrades, gradeLines);
+    return true;
+}
+
+vector<Dao::AccountRow> Dao::accounts() {
+    lock_guard<mutex> guard(dbMutex);
+    vector<AccountRow> result;
+    for (const auto& line : readLines(kAccounts)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("账号文件字段不足");
+        result.push_back({f[0], f[1], f[2], parseInteger(f[3], "iterations")});
+    }
+    return result;
+}
+
+bool Dao::findAccount(const string& id, AccountRow& out) {
+    lock_guard<mutex> guard(dbMutex);
+    for (const auto& line : readLines(kAccounts)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("账号文件字段不足");
+        if (f[0] == id) {
+            out = {f[0], f[1], f[2], parseInteger(f[3], "iterations")};
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Dao::accountExists(const string& id) {
+    AccountRow row;
+    return findAccount(id, row);
+}
+
+bool Dao::createAccount(const string& id, const string& salt, const string& hash,
+                        long long iterations) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kAccounts);
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (!f.empty() && f[0] == id) throw DaoDuplicateError("Account exists");
+    }
+    lines.push_back(escapeField(id) + "|" + escapeField(salt) + "|" + escapeField(hash) + "|" +
+                    to_string(iterations));
+    writeLines(kAccounts, lines);
+    return true;
+}
+
+bool Dao::removeAccount(const string& id) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kAccounts);
+    vector<string> kept;
+    bool changed = false;
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (!f.empty() && f[0] == id) { changed = true; continue; }
+        kept.push_back(line);
+    }
+    if (changed) writeLines(kAccounts, kept);
+    // 关闭账号时同时注销该人员的全部会话（对应外键级联）。
+    auto sessions = readLines(kSessions);
+    vector<string> sessionLines;
+    for (const auto& line : sessions) {
+        auto f = splitLine(line);
+        if (f.size() >= 2 && f[1] == id) continue;
+        sessionLines.push_back(line);
+    }
+    writeLines(kSessions, sessionLines);
+    return changed;
+}
+
+void Dao::purgeExpiredSessions(long long now) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kSessions);
+    vector<string> kept;
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("会话文件字段不足");
+        if (parseInteger(f[3], "expires") > now) kept.push_back(line);
+    }
+    writeLines(kSessions, kept);
+}
+
+void Dao::createSession(const string& tokenHash, const string& personId, bool admin,
+                        long long expires) {
+    lock_guard<mutex> guard(dbMutex);
+    long long now = chrono::duration_cast<chrono::seconds>(
+                        chrono::system_clock::now().time_since_epoch())
+                        .count();
+    auto lines = readLines(kSessions);
+    vector<string> kept;
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("会话文件字段不足");
+        if (parseInteger(f[3], "expires") > now) kept.push_back(line);
+    }
+    kept.push_back(escapeField(tokenHash) + "|" + escapeField(personId) + "|" +
+                   (admin ? "1" : "0") + "|" + to_string(expires));
+    writeLines(kSessions, kept);
+}
+
+bool Dao::findSession(const string& tokenHash, SessionRow& out) {
+    lock_guard<mutex> guard(dbMutex);
+    long long now = chrono::duration_cast<chrono::seconds>(
+                        chrono::system_clock::now().time_since_epoch())
+                        .count();
+    for (const auto& line : readLines(kSessions)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("会话文件字段不足");
+        if (f[0] != tokenHash) continue;
+        long long expires = parseInteger(f[3], "expires");
+        if (expires <= now) continue;
+        out = {f[0], f[1], parseInteger(f[2], "is_admin") != 0, expires};
+        return true;
+    }
+    return false;
+}
+
+void Dao::deleteSession(const string& tokenHash) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kSessions);
+    vector<string> kept;
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (!f.empty() && f[0] == tokenHash) continue;
+        kept.push_back(line);
+    }
+    writeLines(kSessions, kept);
+}
+
+void Dao::deleteSessionsForPerson(const string& personId) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kSessions);
+    vector<string> kept;
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (f.size() >= 2 && f[1] == personId) continue;
+        kept.push_back(line);
+    }
+    writeLines(kSessions, kept);
+}
+
+void Dao::deleteAdminSessions() {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kSessions);
+    vector<string> kept;
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (f.size() >= 3 && parseInteger(f[2], "is_admin") != 0) continue;
+        kept.push_back(line);
+    }
+    writeLines(kSessions, kept);
+}
+
+vector<Dao::CourseRow> Dao::courses() {
+    lock_guard<mutex> guard(dbMutex);
+    vector<CourseRow> result;
+    for (const auto& line : readLines(kCourses)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("课程文件字段不足");
+        result.push_back({f[0], f[1], parseInteger(f[2], "credit_hundredths"), f[3]});
+    }
+    return result;
+}
+
+bool Dao::findCourse(const string& id, CourseRow& out) {
+    lock_guard<mutex> guard(dbMutex);
+    for (const auto& line : readLines(kCourses)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("课程文件字段不足");
+        if (f[0] == id) {
+            out = {f[0], f[1], parseInteger(f[2], "credit_hundredths"), f[3]};
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Dao::saveCourse(const CourseRow& course, bool update) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kCourses);
+    size_t index = lines.size();
+    for (size_t i = 0; i < lines.size(); ++i) {
+        auto f = splitLine(lines[i]);
+        if (!f.empty() && f[0] == course.id) index = i;
+    }
+    if (update && index == lines.size()) return false;
+    if (!update && index != lines.size()) throw DaoDuplicateError("Course exists");
+    string line = escapeField(course.id) + "|" + escapeField(course.name) + "|" +
+                  to_string(course.creditHundredths) + "|" + escapeField(course.teacherId);
+    if (index == lines.size()) lines.push_back(line);
+    else lines[index] = line;
+    writeLines(kCourses, lines);
+    return true;
+}
+
+bool Dao::removeCourse(const string& id) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kCourses);
+    vector<string> kept;
+    bool changed = false;
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (!f.empty() && f[0] == id) { changed = true; continue; }
+        kept.push_back(line);
+    }
+    if (changed) writeLines(kCourses, kept);
+    auto grades = readLines(kGrades);
+    vector<string> gradeLines;
+    for (const auto& line : grades) {
+        auto f = splitLine(line);
+        if (!f.empty() && f[0] == id) continue;
+        gradeLines.push_back(line);
+    }
+    writeLines(kGrades, gradeLines);
+    return changed;
+}
+
+vector<Dao::GradeRow> Dao::gradesForCourse(const string& courseId) {
+    lock_guard<mutex> guard(dbMutex);
+    vector<GradeRow> result;
+    for (const auto& line : readLines(kGrades)) {
+        auto f = splitLine(line);
+        if (f.size() < 3) throw runtime_error("成绩文件字段不足");
+        if (f[0] == courseId)
+            result.push_back({f[0], f[1], parseInteger(f[2], "score_hundredths")});
+    }
+    return result;
+}
+
+void Dao::saveGrade(const string& courseId, const string& studentId, long long hundredths) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kGrades);
+    size_t index = lines.size();
+    for (size_t i = 0; i < lines.size(); ++i) {
+        auto f = splitLine(lines[i]);
+        if (f.size() >= 2 && f[0] == courseId && f[1] == studentId) index = i;
+    }
+    string line = escapeField(courseId) + "|" + escapeField(studentId) + "|" +
+                  to_string(hundredths);
+    if (index == lines.size()) lines.push_back(line);
+    else lines[index] = line;
+    writeLines(kGrades, lines);
+}
+
+bool Dao::removeGrade(const string& courseId, const string& studentId) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kGrades);
+    vector<string> kept;
+    bool changed = false;
+    for (const auto& line : lines) {
+        auto f = splitLine(line);
+        if (f.size() >= 2 && f[0] == courseId && f[1] == studentId) { changed = true; continue; }
+        kept.push_back(line);
+    }
+    if (changed) writeLines(kGrades, kept);
+    return changed;
+}
+
+void Dao::registerPerson(Person& person, const string& salt, const string& hash,
+                         long long iterations) {
+    lock_guard<mutex> guard(dbMutex);
+    auto people = readLines(kPeople);
+    for (const auto& line : people) {
+        unique_ptr<Person> existing(personFromLine(line));
+        if (existing->getId() == person.getId())
+            throw DaoDuplicateError("Personnel ID already exists");
+    }
+    auto accountsLines = readLines(kAccounts);
+    for (const auto& line : accountsLines) {
+        auto f = splitLine(line);
+        if (!f.empty() && f[0] == person.getId()) throw DaoDuplicateError("Account exists");
+    }
+    people.push_back(personToLine(person));
+    accountsLines.push_back(escapeField(person.getId()) + "|" + escapeField(salt) + "|" +
+                            escapeField(hash) + "|" + to_string(iterations));
+    writeLines(kPeople, people);
+    writeLines(kAccounts, accountsLines);
+}
+
+void Dao::changePassword(const string& id, const string& salt, const string& hash,
+                         long long iterations) {
+    lock_guard<mutex> guard(dbMutex);
+    auto lines = readLines(kAccounts);
+    bool found = false;
+    for (auto& line : lines) {
+        auto f = splitLine(line);
+        if (!f.empty() && f[0] == id) {
+            line = escapeField(id) + "|" + escapeField(salt) + "|" + escapeField(hash) + "|" +
+                   to_string(iterations);
+            found = true;
+        }
+    }
+    if (!found) throw invalid_argument("账号不存在");
+    writeLines(kAccounts, lines);
+
+    auto sessions = readLines(kSessions);
+    vector<string> kept;
+    for (const auto& line : sessions) {
+        auto f = splitLine(line);
+        if (f.size() >= 2 && f[1] == id) continue;
+        kept.push_back(line);
+    }
+    writeLines(kSessions, kept);
+}
+
+nlohmann::json Dao::snapshot() {
+    lock_guard<mutex> guard(dbMutex);
+    using nlohmann::json;
+    json result = {{"format", "school-personnel-backup"},
+                   {"version", 1},
+                   {"exportedAt", chrono::duration_cast<chrono::seconds>(
+                                       chrono::system_clock::now().time_since_epoch())
+                                       .count()}};
+    json people = json::array();
+    for (const auto& line : readLines(kPeople)) {
+        unique_ptr<Person> person(personFromLine(line));
+        const auto* graduate = dynamic_cast<const GraduateStudent*>(person.get());
+        const auto* teacher = dynamic_cast<const Teacher*>(person.get());
+        const auto* admin = dynamic_cast<const AdminStaff*>(person.get());
+        const auto* student = dynamic_cast<const Student*>(person.get());
+        const auto* worker = dynamic_cast<const Worker*>(person.get());
+        string type = graduate ? "Graduate" : teacher ? "Teacher" : admin ? "Admin"
+                     : student ? "Student" : "Worker";
+        string department = graduate ? graduate->getDepartment()
+                          : teacher ? teacher->getDepartment()
+                          : admin ? admin->getDepartment()
+                          : student ? student->getDepartment()
+                          : worker->getDepartment();
+        people.push_back({{"type", type},
+                          {"id", person->getId()},
+                          {"name", person->getName()},
+                          {"gender", person->getGender()},
+                          {"age", person->getAge()},
+                          {"phone", person->getPhone()},
+                          {"department", department},
+                          {"title", teacher && !graduate ? teacher->getTitle() : ""},
+                          {"position", admin ? admin->getPosition() : ""},
+                          {"salary", person->getSalary()},
+                          {"major", student ? student->getMajor() : ""},
+                          {"class_name", student ? student->getClassName() : ""},
+                          {"admission_year", student ? student->getAdmissionYear() : 0},
+                          {"job", worker ? worker->getJob() : ""},
+                          {"research_direction", graduate ? graduate->getResearchDirection() : ""},
+                          {"supervisor", graduate ? graduate->getSupervisor() : ""}});
+    }
+    result["people"] = people;
+
+    json accounts = json::array();
+    for (const auto& line : readLines(kAccounts)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("账号文件字段不足");
+        accounts.push_back({{"person_id", f[0]},
+                            {"salt", f[1]},
+                            {"password_hash", f[2]},
+                            {"iterations", parseInteger(f[3], "iterations")}});
+    }
+    result["accounts"] = accounts;
+
+    json courses = json::array();
+    for (const auto& line : readLines(kCourses)) {
+        auto f = splitLine(line);
+        if (f.size() < 4) throw runtime_error("课程文件字段不足");
+        courses.push_back({{"id", f[0]},
+                           {"name", f[1]},
+                           {"credit_hundredths", parseInteger(f[2], "credit_hundredths")},
+                           {"teacher_id", f[3]}});
+    }
+    result["courses"] = courses;
+
+    json grades = json::array();
+    for (const auto& line : readLines(kGrades)) {
+        auto f = splitLine(line);
+        if (f.size() < 3) throw runtime_error("成绩文件字段不足");
+        grades.push_back({{"course_id", f[0]},
+                          {"student_id", f[1]},
+                          {"score_hundredths", parseInteger(f[2], "score_hundredths")}});
+    }
+    result["grades"] = grades;
+    return result;
 }

@@ -1,8 +1,10 @@
 # Ubuntu 服务器部署
 
-本目录提供 Ubuntu 24.04 的 systemd 和 Nginx 配置。C++ 服务监听 `127.0.0.1:18080`，Nginx 通过 HTTPS 提供页面和 API；SQLite 数据库独立保存在 `/var/lib/school-personnel/school.db`。域名模板使用 `swustmarket.xyz`，迁移服务器时需修改域名和证书路径。
+本目录提供 Ubuntu 24.04 的 systemd 和 Nginx 配置。C++ 服务监听 `127.0.0.1:18080`，Nginx 通过 HTTPS 提供页面和 API；业务数据以 5 个 `.txt` 文件保存在 `/var/lib/school-personnel/`。域名模板使用 `swustmarket.xyz`，迁移服务器时需修改域名和证书路径。
 
-2026 年 12 月 1 日，原阿里云实例（47.108.214.233）过期停机，系统迁移至华为云实例（1.95.214.220），替换原 Paiju Staging 测试站，根域名 `swustmarket.xyz`、`www.swustmarket.xyz` 与 `huawei.swustmarket.xyz` 的 DNS 已全部指向华为云，线上地址为 [https://swustmarket.xyz](https://swustmarket.xyz)，三个域名由同一证书覆盖并续期演练通过。当前部署的站点配置见 `nginx.huawei.https.conf`；新实例使用全新 SQLite 数据库，管理员凭据只保存在服务器 `/etc/school-personnel/environment`（权限 0600）。
+2026 年 12 月 1 日，原阿里云实例（47.108.214.233）过期停机，系统迁移至华为云实例（1.95.214.220），替换原 Paiju Staging 测试站，根域名 `swustmarket.xyz`、`www.swustmarket.xyz` 与 `huawei.swustmarket.xyz` 的 DNS 已全部指向华为云，线上地址为 [https://swustmarket.xyz](https://swustmarket.xyz)，三个域名由同一证书覆盖并续期演练通过。当前部署的站点配置见 `nginx.huawei.https.conf`；新实例使用全新文本数据目录，管理员凭据只保存在服务器 `/etc/school-personnel/environment`（权限 0600）。
+
+2026 年 12 月 7 日发布文本文件存储版本：Web 后端由 SQLite 改为 people/accounts/sessions/courses/grades 五个 `.txt` 文件，删除 SQLite 依赖；HTTP 接口、前端页面、权限模型和控制台程序保持不变。发布前将旧 school.db 归档到 `/var/backups/school-personnel/`，新数据目录为空；16 组接口回归、7 组作业验收、控制台测试与模型断言全部通过。
 
 同日按用户要求清理了该服务器上的其他项目：停用并删除 SmartLife AI（systemd 服务、`/opt/smartlife-ai`、`/var/www/smartlife-ai` 与 nginx 默认站点），删除 Paiju Staging 的全部残留（服务及 drop-in、`/opt/paiju-staging`、nginx 配置、系统用户、`paiju_staging` 数据库与静态资源目录），随后停用仅被 Paiju 使用的 PostgreSQL。清理未保留备份；`/var/www/paiju-acme` 因用于三个域名的证书 ACME 验证而保留。当前服务器仅运行 nginx 与本服务，IP 访问 80 端口自动 301 跳转到 https://swustmarket.xyz，IP 直连 443 无 SNI 握手被拒绝。
 
@@ -24,7 +26,7 @@
 | --- | --- |
 | `/opt/school-personnel/releases/<版本>/` | 每次发布的源码、前端和 Linux 编译产物 |
 | `/opt/school-personnel/current` | 当前版本的符号链接 |
-| `/var/lib/school-personnel/school.db` | 正式数据库及同目录 WAL 文件 |
+| `/var/lib/school-personnel/` | 正式数据目录：people/accounts/sessions/courses/grades.txt |
 | `/etc/school-personnel/environment` | 后端环境配置，root 所有、权限 `0600` |
 | `/etc/systemd/system/school-personnel.service` | 后端开机启动与故障重启 |
 | `/etc/nginx/sites-available/school-personnel.conf` | 网站反向代理配置 |
@@ -37,7 +39,7 @@
 
 以下操作由管理员在 Ubuntu 上执行。先检查现有网站和服务，避免覆盖其他项目；宝塔自带的 Nginx 与系统 Nginx 应选择一个运行。本配置针对 `/usr/sbin/nginx` 和 `/etc/nginx`。
 
-1. 安装 `g++`、`gcc`、`cmake`、`make`、`libssl-dev`、`nginx`、`certbot`、`python3`。项目已自带 SQLite、JSON 和 HTTP 库源码；个人密码与随机令牌通过系统 OpenSSL libcrypto 实现。
+1. 安装 `g++`、`cmake`、`make`、`libssl-dev`、`nginx`、`certbot`、`python3`。项目已自带 JSON 和 HTTP 库源码，业务数据保存为 .txt 文件；个人密码与随机令牌通过系统 OpenSSL libcrypto 实现。
 2. 将对应 Git 版本的源码放入新的发布目录，执行：
 
    ```bash
@@ -86,21 +88,20 @@ systemctl restart school-personnel
 systemctl list-timers certbot.timer
 ```
 
-修改系统管理员密码时，使用 `sudoedit /etc/school-personnel/environment` 编辑 `SCHOOL_ADMIN_PASSWORD`，保持文件 `0600`，然后重启 `school-personnel`。重启会使旧管理员会话失效。个人密码由本人登录后修改，盐和散列保存在 accounts 表，修改后本人旧会话全部失效。管理员关闭账号会保留人员和成绩；个人销户会删除本人档案、账号和成绩。
+修改系统管理员密码时，使用 `sudoedit /etc/school-personnel/environment` 编辑 `SCHOOL_ADMIN_PASSWORD`，保持文件 `0600`，然后重启 `school-personnel`。重启会使旧管理员会话失效。个人密码由本人登录后修改，盐和散列保存在 accounts.txt，修改后本人旧会话全部失效。管理员关闭账号会保留人员和成绩；个人销户会删除本人档案、账号和成绩。
 
-数据备份使用 SQLite 备份接口，可在后端运行时执行：
+数据备份直接复制数据目录（写入采用临时文件替换，建议短暂停写或停机复制）：
 
 ```bash
 umask 077
-python3 /opt/school-personnel/current/tools/backup_database.py \
-  --source /var/lib/school-personnel/school.db \
-  --output /var/backups/school-personnel/school-$(date +%Y%m%d-%H%M%S).db
+tar -czf /var/backups/school-personnel/school-$(date +%Y%m%d-%H%M%S).tar.gz \
+  -C /var/lib/school-personnel people.txt accounts.txt sessions.txt courses.txt grades.txt
 ```
 
-不要仅复制正在运行的 `.db` 文件，也不要删除 `.db-wal`。更新代码时先备份数据库，将新源码放入新的发布目录，编译并通过测试后更新 `current`，再重启服务。数据库和环境配置无需随发布复制。
+更新代码时先备份数据目录，将新源码放入新的发布目录，编译并通过测试后更新 `current`，再重启服务。数据目录和环境配置无需随发布复制。
 
-学生与普通工作者版本会自动扩展现有 `people` 表，保留原来的教师、行政人员记录。更新前需备份正式数据库。旧版程序无法识别 `Student` / `Worker` 记录；添加这两类记录后，不能仅切换回旧程序。若确需回退旧版，需停机恢复更新前的完整 SQLite 备份，并明确这会恢复到备份时的数据状态；应先额外备份当前数据库。
+学生与普通工作者版本会将旧版 10 字段人员记录自动补齐为 16 字段，保留原来的教师、行政人员记录。更新前需备份数据目录。旧版程序无法识别 `Student` / `Worker` 记录；添加这两类记录后，不能仅切换回旧程序。若确需回退旧版，需停机恢复更新前的完整数据目录备份，并明确这会恢复到备份时的数据状态；应先额外备份当前数据。
 
 个人账号与课程版本会增加研究方向、导师字段及 accounts、sessions、courses、grades 表。添加研究生后旧程序同样无法识别其类型；回退时必须评估新数据，不能只切换旧二进制。更新前停服务、完整备份，测试后切换 current 并检查健康；健康失败时先停止新服务，再按保留的数据库备份恢复旧库，随后启动旧版本。
 
-管理员可导出 `/api/storage/export`，会在数据库目录生成 `school.db.export.json`，仅所有者可读写，包含个人账号盐和密码散列。这是私有业务资料导出，不包含管理员配置密码或令牌，不能放到 web 静态目录或 Git。JSON 导入未实现，完整恢复使用 SQLite 备份。UMask=0077 和服务目录权限继续保留。
+管理员可导出 `/api/storage/export`，会在数据目录生成 `export.json`，仅所有者可读写，包含个人账号盐和密码散列。这是私有业务资料导出，不包含管理员配置密码或令牌，不能放到 web 静态目录或 Git。JSON 导入未实现，完整恢复使用数据目录备份。UMask=0077 和服务目录权限继续保留。

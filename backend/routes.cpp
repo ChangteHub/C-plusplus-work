@@ -63,7 +63,7 @@ void cookie(httplib::Response &res, const httplib::Request &req, const std::stri
 } // namespace
 void registerAcademyRoutes(httplib::Server &server, Dao &dao, Academy &academy,
                            const std::string &username, const std::string &password,
-                           const std::string &dbPath) {
+                           const std::string &dataDir) {
     auto basic = username.empty()
                      ? ""
                      : httplib::make_basic_authentication_header(username, password).second;
@@ -354,9 +354,9 @@ void registerAcademyRoutes(httplib::Server &server, Dao &dao, Academy &academy,
                    });
                });
     server.Get("/api/storage/export",
-               [&academy, dbPath](const httplib::Request &, httplib::Response &res) {
+               [&academy, dataDir](const httplib::Request &, httplib::Response &res) {
                    action(res, [&] {
-                       auto value = academy.exportFile(dbPath + ".export.json");
+                       auto value = academy.exportFile(dataDir + "/export.json");
                        res.set_header("Content-Disposition",
                                       "attachment; filename=school-personnel-backup.json");
                        reply(res, 200, value);

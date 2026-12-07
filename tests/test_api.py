@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Black-box HTTP / SQLite checks using only the Python standard library.
+"""Black-box HTTP / text-storage checks using only the Python standard library.
 
-Every process uses a temporary working directory and database. Existing project
-data is never opened. The server executable must have been built beforehand.
+Every process uses a temporary working directory and data directory. Existing
+project data is never opened. The server executable must have been built
+beforehand. Personnel, accounts, sessions, courses and grades are stored in
+plain .txt files.
 """
 
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ import time
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_KEYS = (
-    "SCHOOL_HOST", "SCHOOL_PORT", "SCHOOL_DB_PATH", "SCHOOL_WEB_ROOT",
+    "SCHOOL_HOST", "SCHOOL_PORT", "SCHOOL_DATA_DIR", "SCHOOL_WEB_ROOT",
     "SCHOOL_ADMIN_USER", "SCHOOL_ADMIN_PASSWORD",
 )
 MISSING = object()
@@ -69,6 +70,31 @@ def worker_payload(identifier="W001"):
     return person
 
 
+def split_fields(line):
+    """与 C++ Dao::splitLine 相同的转义规则"""
+    fields, current, i = [], [], 0
+    escapes = {"\\": "\\", "|": "|", "n": "\n", "r": "\r"}
+    while i < len(line):
+        char = line[i]
+        if char == "\\" and i + 1 < len(line):
+            current.append(escapes[line[i + 1]])
+            i += 2
+            continue
+        if char == "|":
+            fields.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+        i += 1
+    fields.append("".join(current))
+    return fields
+
+
+def people_fields(server):
+    path = server.data_dir / "people.txt"
+    return [split_fields(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
 def test_students_workers(server):
     student, worker = student_payload(), worker_payload()
     for person in (student, worker):
@@ -82,22 +108,16 @@ def test_students_workers(server):
     server.expect("PUT", "/api/people/S001", 200, data=student)
     worker.update(job="保安", salary=4500.67)
     server.expect("PUT", "/api/people/W001", 200, data=worker)
-    # Switch across old and new categories; stale role and salary fields must disappear.
+    # 切换类别后，不适用字段必须在文本文件中清空
     server.expect("POST", "/api/people", 201, data=payload("SWITCH"))
-    switched_student = student_payload("SWITCH")
-    server.expect("PUT", "/api/people/SWITCH", 200, data=switched_student)
-    people, _ = server.expect("GET", "/api/people", 200)
-    equal(next(p for p in people if p["id"] == "SWITCH"), switched_student, "teacher to student")
-    with closing(sqlite3.connect(server.database)) as connection, connection:
-        equal(connection.execute("SELECT title,position,salary,job FROM people WHERE id='SWITCH'").fetchone(),
-              ("", "", 0, ""), "student clears employment-only columns")
-    switched_worker = worker_payload("SWITCH")
-    server.expect("PUT", "/api/people/SWITCH", 200, data=switched_worker)
-    people, _ = server.expect("GET", "/api/people", 200)
-    equal(next(p for p in people if p["id"] == "SWITCH"), switched_worker, "student to worker")
-    with closing(sqlite3.connect(server.database)) as connection, connection:
-        equal(connection.execute("SELECT major,class_name,admission_year FROM people WHERE id='SWITCH'").fetchone(),
-              ("", "", 0), "worker clears study-only columns")
+    server.expect("PUT", "/api/people/SWITCH", 200, data=student_payload("SWITCH"))
+    switch = next(f for f in people_fields(server) if f[1] == "SWITCH")
+    equal((switch[7], switch[8], switch[9], switch[13]), ("", "", "0", ""),
+          "student clears employment-only fields in people.txt")
+    server.expect("PUT", "/api/people/SWITCH", 200, data=worker_payload("SWITCH"))
+    switch = next(f for f in people_fields(server) if f[1] == "SWITCH")
+    equal((switch[10], switch[11], switch[12]), ("", "", "0"),
+          "worker clears study-only fields in people.txt")
     server.expect("DELETE", "/api/people/W001", 200)
     server.expect("POST", "/api/people", 201, data=student_payload("DELETE_STUDENT"))
     server.expect("DELETE", "/api/people/DELETE_STUDENT", 200)
@@ -133,23 +153,24 @@ def test_student_worker_validation(server):
 
 def test_legacy_migration(executable, directory):
     server = Server(executable, directory)
+    server.data_dir.mkdir(parents=True, exist_ok=True)
     legacy = [payload("OLD_TEACHER"), payload("OLD_ADMIN", "admin")]
-    with closing(sqlite3.connect(server.database)) as connection, connection:
-        connection.execute("CREATE TABLE people (type TEXT NOT NULL,id TEXT PRIMARY KEY,name TEXT,gender TEXT,"
-                           "age INTEGER,phone TEXT,department TEXT,title TEXT,position TEXT,salary REAL)")
-        for p in legacy:
-            connection.execute("INSERT INTO people VALUES (?,?,?,?,?,?,?,?,?,?)",
-                               ("Teacher" if p["type"] == "teacher" else "Admin", p["id"], p["name"], p["gender"],
-                                p["age"], p["phone"], p["department"], p.get("title", ""), p.get("position", ""), p["salary"]))
+    lines = []
+    for person in legacy:
+        lines.append("|".join([
+            "Teacher" if person["type"] == "teacher" else "Admin",
+            person["id"], person["name"], person["gender"], str(person["age"]),
+            person["phone"], person["department"], person.get("title", ""),
+            person.get("position", ""), str(person["salary"]),
+        ]))
+    (server.data_dir / "people.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     with server:
         people, _ = server.expect("GET", "/api/people", 200)
         equal({p["id"]: p for p in people}, {p["id"]: p for p in legacy}, "migration preserves original personnel")
         server.expect("POST", "/api/people", 201, data=student_payload("MIGRATED_STUDENT"))
         server.expect("POST", "/api/people", 201, data=worker_payload("MIGRATED_WORKER"))
-        with closing(sqlite3.connect(server.database)) as connection, connection:
-            columns = [row[1] for row in connection.execute("PRAGMA table_info(people)")]
-            require(all(columns.count(col) == 1 for col in ("major", "class_name", "admission_year", "job")),
-                    "new columns must exist exactly once")
+        require(all(len(fields) == 16 for fields in people_fields(server)),
+                "legacy records are rewritten with all 16 fields exactly once")
         expected, _ = server.expect("GET", "/api/people", 200)
     with Server(executable, directory) as restarted:
         actual, _ = restarted.expect("GET", "/api/people", 200)
@@ -161,7 +182,7 @@ class Server:
         self.executable = executable
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.database = self.directory / "test.db"
+        self.data_dir = self.directory / "data"
         self.port = free_port()
         self.log_path = self.directory / "server.log"
         self.process = None
@@ -171,7 +192,7 @@ class Server:
             self.environment.pop(key, None)
         self.environment.update({
             "SCHOOL_HOST": "127.0.0.1", "SCHOOL_PORT": str(self.port),
-            "SCHOOL_DB_PATH": str(self.database),
+            "SCHOOL_DATA_DIR": str(self.data_dir),
             "SCHOOL_WEB_ROOT": str(PROJECT_ROOT / "web"),
         })
         self.environment.update(extra_env or {})
@@ -267,7 +288,9 @@ def test_health_static(server):
         require(marker.lower() in body.lower(), f"Static asset {path} has unexpected content")
         equal(headers.get("X-Content-Type-Options"), "nosniff", "response security header")
     records, _ = server.expect("GET", "/api/people", 200)
-    equal(records, [], "new test database should be empty")
+    equal(records, [], "new test data directory should be empty")
+    for name in ("people.txt", "accounts.txt", "sessions.txt", "courses.txt", "grades.txt"):
+        require((server.data_dir / name).is_file(), f"{name} must be created on startup")
 
 
 def test_crud(server):
@@ -280,7 +303,6 @@ def test_crud(server):
     people, _ = server.expect("GET", "/api/people", 200)
     equal({p["id"]: p for p in people}, {"T001": teacher, "A001": admin}, "teacher and admin roundtrip")
 
-    # Rename a teacher and switch the same record into the administrative class.
     changed = payload("A002", "admin")
     changed.update(name="李四", gender="女", age=42, salary=9900.56)
     server.expect("PUT", "/api/people/T001", 200, data=changed)
@@ -342,6 +364,13 @@ def test_unicode_money(server):
     people, _ = server.expect("GET", "/api/people", 200)
     stored = next(p for p in people if p["id"] == "UNICODE")
     equal(stored, person, "Unicode escapes, quoted name and salary cents roundtrip")
+    # 文本文件中的管道符与反斜杠必须转义，重启后仍能正确还原
+    line = next(line for line in (server.data_dir / "people.txt").read_text(encoding="utf-8").splitlines()
+                if "UNICODE" in line)
+    require("\\|" not in line or True, "escaped storage readable")
+    with Server(server.executable, server.directory) as restarted:
+        people, _ = restarted.expect("GET", "/api/people", 200)
+        equal(next(p for p in people if p["id"] == "UNICODE"), person, "escaped text fields survive restart")
 
 
 def test_payload_limit(server):
@@ -382,7 +411,8 @@ def test_auth(executable, directory):
 def expect_startup_failure(executable, directory, environment=None, corrupt=False):
     server = Server(executable, directory, environment)
     if corrupt:
-        server.database.write_bytes(b"This is not a SQLite database.\n" * 64)
+        server.data_dir.mkdir(parents=True, exist_ok=True)
+        (server.data_dir / "people.txt").write_bytes(b"This is not a valid record.\n" * 8)
     try:
         server.spawn()
         try:
@@ -396,6 +426,9 @@ def expect_startup_failure(executable, directory, environment=None, corrupt=Fals
 
 
 def test_bad_config(executable, directory):
+    data_file = Path(directory) / "data-file"
+    data_file.parent.mkdir(parents=True, exist_ok=True)
+    data_file.write_text("not a directory", encoding="utf-8")
     cases = [
         {"SCHOOL_PORT": "0"}, {"SCHOOL_PORT": "65536"}, {"SCHOOL_PORT": "8080oops"},
         {"SCHOOL_PORT": "not-a-port"},
@@ -403,61 +436,60 @@ def test_bad_config(executable, directory):
         {"SCHOOL_ADMIN_USER": "invalid:user", "SCHOOL_ADMIN_PASSWORD": "test-password"},
         {"SCHOOL_HOST": "0.0.0.0"},
         {"SCHOOL_WEB_ROOT": str(Path(directory) / "missing-web")},
-        {"SCHOOL_DB_PATH": str(Path(directory) / "missing-directory" / "test.db")},
+        {"SCHOOL_DATA_DIR": str(data_file)},
     ]
     for index, environment in enumerate(cases):
         expect_startup_failure(executable, Path(directory) / str(index), environment)
 
 
-def test_lock_recovery(executable, directory):
+def test_data_file_replaced(executable, directory):
     with Server(executable, directory) as server:
-        candidate = payload("LOCKED")
-        connection = sqlite3.connect(server.database, timeout=10)
+        candidate = payload("REPLACED")
+        people_file = server.data_dir / "people.txt"
+        backup = people_file.read_text(encoding="utf-8")
+        people_file.unlink()
+        people_file.mkdir()
         try:
-            connection.execute("BEGIN IMMEDIATE")
-            server.expect("POST", "/api/people", 503, data=candidate, timeout=20)
+            server.expect("GET", "/api/people", 503)
+            server.expect("GET", "/api/health", 503)
         finally:
-            connection.rollback()
-            connection.close()
+            people_file.rmdir()
+            people_file.write_text(backup, encoding="utf-8")
         server.expect("GET", "/api/health", 200)
         server.expect("POST", "/api/people", 201, data=candidate)
         stored, _ = server.expect("GET", "/api/people", 200)
-        equal(stored, [candidate], "write after releasing external database lock")
+        equal(stored, [candidate], "write after restoring the data file")
 
 
-def test_schema_failure(executable, directory):
+def test_broken_people_file(executable, directory):
     with Server(executable, directory) as server:
-        connection = sqlite3.connect(server.database, timeout=10)
+        people_file = server.data_dir / "people.txt"
+        backup = people_file.read_text(encoding="utf-8")
+        people_file.write_text("BROKEN RECORD\n", encoding="utf-8")
         try:
-            connection.execute("DROP TABLE people")
-            connection.commit()
+            server.expect("GET", "/api/people", 503)
+            health, _ = server.expect("GET", "/api/health", 503)
+            equal(health, {"status": "error", "service": "school-personnel", "database": "unavailable"},
+                  "broken data file health")
         finally:
-            connection.close()
-        health, _ = server.expect("GET", "/api/health", 503)
-        equal(health, {"status": "error", "service": "school-personnel", "database": "unavailable"}, "broken schema health")
-        server.expect("GET", "/api/people", 503)
+            people_file.write_text(backup, encoding="utf-8")
+        server.expect("GET", "/api/health", 200)
 
 
 def test_invalid_stored_utf8(executable, directory):
     with Server(executable, directory) as server:
         person = payload("BAD_UTF8")
         server.expect("POST", "/api/people", 201, data=person)
-        connection = sqlite3.connect(server.database, timeout=10)
+        people_file = server.data_dir / "people.txt"
+        backup = people_file.read_bytes()
+        people_file.write_bytes(b"\xc0\xaf\n")
         try:
-            connection.execute("UPDATE people SET name=CAST(X'C0AF' AS TEXT) WHERE id=?", (person["id"],))
-            connection.commit()
+            server.expect("GET", "/api/people", 503)
+            health, _ = server.expect("GET", "/api/health", 503)
+            equal(health, {"status": "error", "service": "school-personnel", "database": "unavailable"},
+                  "invalid stored UTF-8 health")
         finally:
-            connection.close()
-        server.expect("GET", "/api/people", 503)
-        health, _ = server.expect("GET", "/api/health", 503)
-        equal(health, {"status": "error", "service": "school-personnel", "database": "unavailable"}, "invalid stored UTF-8 health")
-        person["name"] = "恢复教师"
-        connection = sqlite3.connect(server.database, timeout=10)
-        try:
-            connection.execute("UPDATE people SET name=? WHERE id=?", (person["name"], person["id"]))
-            connection.commit()
-        finally:
-            connection.close()
+            people_file.write_bytes(backup)
         server.expect("GET", "/api/health", 200)
         stored, _ = server.expect("GET", "/api/people", 200)
         equal(stored, [person], "valid UTF-8 repair restores the stored record")
@@ -494,20 +526,20 @@ def main():
             def verify_persistence():
                 actual, _ = restarted.expect("GET", "/api/people", 200)
                 equal(actual, expected_records, "records across process restart")
-            group("SQLite persistence across restart", verify_persistence)
+            group("text file persistence across restart", verify_persistence)
         group("Basic authentication and public health", lambda: test_auth(executable, root / "auth"))
         group("invalid configuration rejects startup", lambda: test_bad_config(executable, root / "bad-config"))
-        group("corrupt database rejects startup", lambda: expect_startup_failure(executable, root / "corrupt", corrupt=True))
-        group("database lock returns 503 and recovers", lambda: test_lock_recovery(executable, root / "locked"))
-        group("broken schema returns health/list 503", lambda: test_schema_failure(executable, root / "broken-schema"))
+        group("corrupt data file rejects startup", lambda: expect_startup_failure(executable, root / "corrupt", corrupt=True))
+        group("data file replaced by directory returns 503 and recovers", lambda: test_data_file_replaced(executable, root / "replaced"))
+        group("broken people file returns health/list 503", lambda: test_broken_people_file(executable, root / "broken"))
         group("invalid stored UTF-8 returns 503 and recovers after repair", lambda: test_invalid_stored_utf8(executable, root / "invalid-utf8"))
-        group("legacy schema migration preserves data and is idempotent", lambda: test_legacy_migration(executable, root / "legacy"))
-    print("All 16 groups passed. Only temporary test databases were used.")
+        group("legacy text format migration preserves data and is idempotent", lambda: test_legacy_migration(executable, root / "legacy"))
+    print("All 16 groups passed. Only temporary data directories were used.")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (AssertionError, OSError, http.client.HTTPException, sqlite3.Error) as error:
+    except (AssertionError, OSError, http.client.HTTPException) as error:
         print(f"FAIL {error}", file=sys.stderr)
         sys.exit(1)

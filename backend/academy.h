@@ -1,12 +1,16 @@
 #ifndef SCHOOL_ACADEMY_H
 #define SCHOOL_ACADEMY_H
+#include <mutex>
+#include <string>
 #include "dao.h"
 #include "json.hpp"
+
 struct Identity {
     bool authenticated = false;
     bool admin = false;
     std::string id;
 };
+
 class Academy {
     Dao &dao;
     std::mutex exportMutex;
@@ -36,4 +40,5 @@ class Academy {
     bool teaches(const std::string &courseId, const std::string &personId);
     nlohmann::json exportFile(const std::string &filename);
 };
+
 #endif

@@ -1,4 +1,6 @@
-/* SQLite 数据访问层：每个 SQL 写操作由 SQLite 原子执行。 */
+/* 文本文件数据访问层：people/accounts/sessions/courses/grades 五个 .txt 文件。
+ * 所有写操作在互斥锁内完成，先写临时文件再原子替换，避免读到半个文件。
+ */
 #ifndef DAO_H
 #define DAO_H
 
@@ -6,47 +8,108 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "json.hpp"
 #include "person.h"
 
 using namespace std;
 
-// 仅代表工号主键/唯一约束冲突；其他数据库故障抛 runtime_error。
+// 仅代表工号主键/唯一约束冲突；其他存储故障抛 runtime_error。
 class DaoDuplicateError : public runtime_error {
 public:
     explicit DaoDuplicateError(const string& message) : runtime_error(message) {}
 };
 
 class Dao {
-    // Academy 使用同一把锁、同一连接，原子写入人员及账号，避免孤立账号。
-    friend class Academy;
-private:
-    void* db;
-    bool opened;
-    mutex dbMutex;
-    bool insertUnlocked(Person* person);
-
-    Dao(const Dao&) = delete;
-    Dao& operator=(const Dao&) = delete;
-
 public:
+    struct AccountRow {
+        string personId, salt, hash;
+        long long iterations = 0;
+    };
+    struct SessionRow {
+        string tokenHash, personId;
+        bool admin = false;
+        long long expires = 0;
+    };
+    struct CourseRow {
+        string id, name;
+        long long creditHundredths = 0;
+        string teacherId;
+    };
+    struct GradeRow {
+        string courseId, studentId;
+        long long hundredths = 0;
+    };
+
     Dao();
     ~Dao();
 
-    // 成功返回 true；初始化失败抛 runtime_error，调用方必须报告并停止启动。
-    bool open(const string& path);
+    // 成功返回 true；目录不可用或文件损坏抛 runtime_error，调用方须停止启动。
+    bool open(const string& directory);
     void close();
+    const string& dataDirectory() const { return dir; }
 
-    // 查询失败抛 runtime_error，不能把故障当作空表/不存在。
-    // 所有返回的 Person* 均由调用方负责 delete。
+    // 人员
     vector<Person*> all();
     Person* findById(const string& id);
     bool exists(const string& id);
-
-    // insert 的重复工号抛 DaoDuplicateError。
-    // update/remove 返回 false 仅表示原记录不存在。
-    bool insert(Person* p);
-    bool update(const string& origId, Person* p);
+    bool insert(Person* person);                         // 重复工号抛 DaoDuplicateError
+    bool update(const string& originalId, Person* person);  // 返回 false 仅表示原记录不存在
     bool remove(const string& id);
+
+    // 账号
+    vector<AccountRow> accounts();
+    bool findAccount(const string& id, AccountRow& out);
+    bool accountExists(const string& id);
+    bool createAccount(const string& id, const string& salt, const string& hash,
+                       long long iterations);  // 重复账号抛 DaoDuplicateError
+    bool removeAccount(const string& id);
+
+    // 会话
+    void purgeExpiredSessions(long long now);
+    void createSession(const string& tokenHash, const string& personId, bool admin,
+                       long long expires);
+    bool findSession(const string& tokenHash, SessionRow& out);
+    void deleteSession(const string& tokenHash);
+    void deleteSessionsForPerson(const string& personId);
+    void deleteAdminSessions();
+
+    // 课程
+    vector<CourseRow> courses();
+    bool findCourse(const string& id, CourseRow& out);
+    bool saveCourse(const CourseRow& course, bool update);
+    bool removeCourse(const string& id);  // 同时删除该课程的全部成绩
+
+    // 成绩
+    vector<GradeRow> gradesForCourse(const string& courseId);
+    void saveGrade(const string& courseId, const string& studentId, long long hundredths);
+    bool removeGrade(const string& courseId, const string& studentId);
+
+    // 组合操作（开户、改密、导出、健康检查）
+    void registerPerson(Person& person, const string& salt, const string& hash,
+                        long long iterations);
+    void changePassword(const string& id, const string& salt, const string& hash,
+                        long long iterations);
+    nlohmann::json snapshot();
+    void checkHealth();
+
+private:
+    string dir;
+    mutable std::mutex dbMutex;
+
+    string path(const string& name) const;
+    vector<string> readLines(const string& name) const;
+    void writeLines(const string& name, const vector<string>& lines) const;
+    void ensureFiles();
+    void validateFiles() const;
+
+    static string escapeField(const string& text);
+    static string unescapeField(const string& text);
+    static vector<string> splitLine(const string& line);
+    static bool validUtf8(const string& text);
+    static string formatDouble(double value);
+    static string personToLine(const Person& person);
+    static Person* personFromLine(const string& line);
+    static vector<string> personFields(const Person& person);
 };
 
-#endif // DAO_H
+#endif  // DAO_H

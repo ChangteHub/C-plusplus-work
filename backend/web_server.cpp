@@ -66,7 +66,7 @@ int main() {
         const int port = std::stoi(portText, &consumed);
         if (consumed != portText.size() || port < 1 || port > 65535)
             throw std::invalid_argument("SCHOOL_PORT 必须是 1 到 65535 的整数");
-        const auto dbPath = envOr("SCHOOL_DB_PATH", "school.db");
+        const auto dataDir = envOr("SCHOOL_DATA_DIR", "data");
         const auto webRoot = envOr("SCHOOL_WEB_ROOT", "web");
         const auto username = envOr("SCHOOL_ADMIN_USER", "");
         const auto password = envOr("SCHOOL_ADMIN_PASSWORD", "");
@@ -79,7 +79,7 @@ int main() {
         std::ifstream index(webRoot + "/index.html");
         if (!index) throw std::invalid_argument("找不到前端 index.html，请从项目目录启动或配置 SCHOOL_WEB_ROOT");
         Dao dao;
-        if (!dao.open(dbPath)) throw std::runtime_error("数据库初始化失败");
+        if (!dao.open(dataDir)) throw std::runtime_error("数据目录初始化失败");
         Service service(dao);
         httplib::Server server;
         server.new_task_queue = [] { return new httplib::ThreadPool(8); };
@@ -89,7 +89,7 @@ int main() {
         server.set_default_headers({{"Cache-Control", "no-cache"}, {"X-Content-Type-Options", "nosniff"},
             {"X-Frame-Options", "DENY"}, {"Referrer-Policy", "same-origin"}});
         Academy academy(dao);
-        registerAcademyRoutes(server, dao, academy, username, password, dbPath);
+        registerAcademyRoutes(server, dao, academy, username, password, dataDir);
         server.set_exception_handler([](const httplib::Request&, httplib::Response& res, std::exception_ptr error) {
             try { if (error) std::rethrow_exception(error); }
             catch (const std::exception& exception) { std::cerr << "[HTTP] " << exception.what() << '\n'; }
@@ -131,7 +131,7 @@ int main() {
         if (!server.set_mount_point("/", webRoot)) throw std::runtime_error("无法托管前端目录");
         std::cout << "Aurora 学校人员信息管理系统\n"
                   << "访问：http://" << (host == "::1" ? "[::1]" : host) << ':' << port << '\n'
-                  << "数据库：" << dbPath << "\n前端目录：" << webRoot << '\n'
+                  << "数据目录：" << dataDir << "\n前端目录：" << webRoot << '\n'
                   << "管理员认证：" << (username.empty() ? "本机模式" : "已启用") << "\n按 Ctrl+C 停止服务" << std::endl;
         if (!server.listen(host, port)) throw std::runtime_error("无法监听端口，可能已被占用");
         return 0;

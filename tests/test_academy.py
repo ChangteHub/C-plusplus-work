@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Assignment acceptance checks. Uses isolated databases, never production data."""
+"""Assignment acceptance checks. Uses isolated text data directories, never production data."""
 import argparse
-from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
-import sqlite3
 import tempfile
-from test_api import Server, payload, student_payload, worker_payload, equal, require, group
+from test_api import Server, payload, student_payload, worker_payload, equal, require, group, split_fields
 
 PASSWORD="TemporaryStudent123!"
 ADMIN={"SCHOOL_ADMIN_USER":"admin","SCHOOL_ADMIN_PASSWORD":"TemporaryAdmin123!"}
@@ -107,7 +105,7 @@ def acceptance(server):
     equal(export["format"],"school-personnel-backup","complete export format")
     require(all(key in export for key in ("people","accounts","courses","grades")),"complete file export")
     require(PASSWORD not in json.dumps(export),"passwords must not be exported in plain text")
-    saved=json.loads(Path(str(server.database)+".export.json").read_text(encoding="utf-8"))
+    saved=json.loads((Path(server.data_dir)/"export.json").read_text(encoding="utf-8"))
     equal(saved,export,"file stream write and read verification")
     account=next(row for row in export["accounts"] if row["person_id"]=="S1NEW")
     expected=hashlib.pbkdf2_hmac("sha256",PASSWORD.encode(),bytes.fromhex(account["salt"]),account["iterations"]).hex()
@@ -147,12 +145,21 @@ def main():
             equal(next(c for c in courses if c["id"]=="CPP")["score"],90.5,"grade restart")
             server.expect("GET","/api/me",401,headers=old_admin)
             _,admin=login(server,"admin",ADMIN["SCHOOL_ADMIN_PASSWORD"])
-            with closing(sqlite3.connect(server.database)) as db:
-                db.execute("UPDATE sessions SET expires=0 WHERE is_admin=0")
-                db.commit()
+            sessions_path = Path(server.data_dir) / "sessions.txt"
+            lines = []
+            for line in sessions_path.read_text(encoding="utf-8").splitlines():
+                fields = split_fields(line)
+                if len(fields) >= 4 and fields[2] == "0":
+                    fields[3] = "0"
+                    line = "|".join(fields)
+                lines.append(line)
+            sessions_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
             server.expect("GET","/api/me",401,headers=personal)
             server.expect("DELETE","/api/courses/CPP",200,headers=admin)
-            with closing(sqlite3.connect(server.database)) as db:equal(db.execute("SELECT count(*) FROM grades WHERE course_id='CPP'").fetchone()[0],0,"course deletion cascade")
+            grades_path = Path(server.data_dir) / "grades.txt"
+            remaining = [line for line in grades_path.read_text(encoding="utf-8").splitlines()
+                         if line and split_fields(line)[0] == "CPP"]
+            equal(len(remaining), 0, "course deletion cascade")
             group("process restart, session expiry and course removal",lambda:None)
     print("All 7 assignment acceptance groups passed; only temporary data was used.")
 

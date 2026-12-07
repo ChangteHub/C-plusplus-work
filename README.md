@@ -1,6 +1,6 @@
 # 学校人员信息管理系统
 
-C++17 学校人员管理作业，使用浏览器界面、C++ HTTP 后端和 SQLite 文件数据库。个人账号、本科生与研究生、课程成绩与排名、研究生多重继承和文件保存均已实现，保留行政人员、普通工作者和控制台程序。
+C++17 学校人员管理作业，使用浏览器界面、C++ HTTP 后端和纯文本文件存储（.txt）。个人账号、本科生与研究生、课程成绩与排名、研究生多重继承和文件保存均已实现，保留行政人员、普通工作者和控制台程序。
 
 网站：[https://swustmarket.xyz](https://swustmarket.xyz)（www 与 huawei 子域同样指向该系统）。纯 C++17 控制台精简版（课堂演示，同一套类体系）见公开仓库 [ChangteHub/SchoolPersonnelConsole](https://github.com/ChangteHub/SchoolPersonnelConsole)。发布记录、备份和更新方法见 [部署说明](deploy/README.md)。管理员凭据与实际人员数据库只保存在服务器。
 
@@ -17,7 +17,7 @@ C++17 学校人员管理作业，使用浏览器界面、C++ HTTP 后端和 SQLi
 
 ## Windows 本地运行
 
-安装支持 C++17 的 MinGW，确保 gcc、g++ 在 PATH。项目包含 HTTP、JSON、SQLite 源码；加密使用 Windows BCrypt，无需单独数据库服务或 Node.js。
+安装支持 C++17 的 MinGW，确保 gcc、g++ 在 PATH。项目包含 HTTP 和 JSON 库源码，业务数据保存为 5 个 .txt 文件；加密使用 Windows BCrypt，无需单独数据库服务或 Node.js。
 
 ```powershell
 .\start_server.bat
@@ -31,12 +31,12 @@ C++17 学校人员管理作业，使用浏览器界面、C++ HTTP 后端和 SQLi
 | --- | --- | --- |
 | SCHOOL_HOST | 127.0.0.1 | 监听地址 |
 | SCHOOL_PORT | 8080 | HTTP 端口 |
-| SCHOOL_DB_PATH | school.db | SQLite 文件 |
+| SCHOOL_DATA_DIR | data | 数据目录（5 个 .txt 文件） |
 | SCHOOL_WEB_ROOT | web | 静态页面目录 |
 | SCHOOL_ADMIN_USER | 空 | 管理员账号 |
 | SCHOOL_ADMIN_PASSWORD | 空 | 管理员密码 |
 
-相对路径以启动工作目录为准，数据库父目录须存在。首次运行自动建库。服务拒绝在没有管理员凭据时监听非本机地址。公网采用 Nginx HTTPS，C++ 服务只监听回环地址。页面须通过服务访问，不能双击 index.html；不会自动切换到示例数据或 localStorage。
+相对路径以启动工作目录为准，数据目录会自动创建。首次运行自动生成空数据文件。服务拒绝在没有管理员凭据时监听非本机地址。公网采用 Nginx HTTPS，C++ 服务只监听回环地址。页面须通过服务访问，不能双击 index.html；不会自动切换到示例数据或 localStorage。
 
 ## 类结构与架构
 
@@ -75,16 +75,16 @@ C++ web_server / routes / person_codec
                  │
                  ▼
 Service 人员校验 + Academy 账号、课程、成绩与文件导出
-                 │ 共享连接、锁和事务
+                 │ 共享互斥锁与临时文件原子替换
                  ▼
-Dao + SQLite：people / accounts / sessions / courses / grades
+Dao + 文本文件：people.txt / accounts.txt / sessions.txt / courses.txt / grades.txt
 ```
 
-Academy 作为 Dao 的友元，在同一事务中开户和保存人员。外键使编号变更同步到账号、会话、课程和成绩；转为非学生时清理其成绩，转为非授课人员时解除课程分配。旧库自动补充字段与表，保留原记录。
+Academy 通过 Dao 在同一把互斥锁内开户并保存人员，先写临时文件再原子替换。编号变更同步到账号、会话、课程和成绩；转为非学生时清理其成绩，转为非授课人员时解除课程分配。旧版 10 字段文本记录在启动时自动补齐为 16 字段并保留原记录。
 
 ## 数据保存
 
-全部业务信息保存在 school.db 文件。管理员导出使用 ofstream 写入 school.db.export.json，再用 ifstream 回读校验，包含人员、账号盐与密码散列、课程及成绩；不包含明文密码、管理员配置密码或会话令牌。JSON 用于资料查阅和文件流演示，**没有 JSON 导入功能**；完整恢复使用 SQLite 备份。
+全部业务信息保存在数据目录的 5 个 .txt 文件（people/accounts/sessions/courses/grades）中。管理员导出使用 ofstream 写入 data/export.json，再用 ifstream 回读校验，包含人员、账号盐与密码散列、课程及成绩；不包含明文密码、管理员配置密码或会话令牌。JSON 用于资料查阅和文件流演示，**没有 JSON 导入功能**；完整恢复直接备份数据目录。
 
 控制台与 Web 复用人员类，数据独立：控制台只维护人员并保存到 school_data.txt；完整账号、课程、成绩功能在 Web 版完成。导出包含账号散列，应作为私有备份保管。
 
@@ -94,7 +94,7 @@ Academy 作为 Dao 的友元，在同一事务中开户和保存人员。外键�
 
 | 方法 | 路径 | 访问范围与用途 |
 | --- | --- | --- |
-| GET | /api/health | 公开；服务与数据库表健康检查 |
+| GET | /api/health | 公开；服务与数据文件健康检查 |
 | POST | /api/auth/login、register、logout | 登录、开户、退出 |
 | GET | /api/me | 已登录；当前身份及本人资料 |
 | POST | /api/auth/password、cancel | 本人；修改密码、确认销户 |
@@ -142,6 +142,6 @@ Windows 编译后运行 python tests/test_api.py --server build/server.exe、pyt
 
 [完成清单](docs/assignment-audit.md)、[报告正文与图表](docs/report.md)、[报告排版说明](docs/report-format.md) 已整理；封面个人资料、师生签名与教师评分留空。Word 模板的排版验收状态见排版说明。
 
-备份使用 python tools/backup_database.py --source school.db --output backups/school-backup.db，包含已提交 WAL 数据，不覆盖已有备份。不要删除数据库或 WAL 来解决连接问题。第三方库许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+备份使用 python tools/backup_data.py --source data --output backups/school-backup.zip，不覆盖已有备份。程序写入时先写临时文件再替换，不要手工删除单个数据文件来解决连接问题。第三方库许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
-backend/ 为后端及依赖，web/ 为界面，tests/ 为测试，deploy/ 为部署配置，docs/ 为报告材料。编译产物、数据库、导出文件与实际凭据均不提交。
+backend/ 为后端及依赖，web/ 为界面，tests/ 为测试，deploy/ 为部署配置，docs/ 为报告材料。编译产物、数据文件、导出文件与实际凭据均不提交。

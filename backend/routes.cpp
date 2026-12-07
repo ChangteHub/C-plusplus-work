@@ -364,10 +364,10 @@ void registerAcademyRoutes(httplib::Server &server, Dao &dao, Academy &academy,
     server.Get("/api/storage/export",
                [&academy, dataDir](const httplib::Request &, httplib::Response &res) {
                    action(res, [&] {
-                       auto value = academy.exportFile(dataDir + "/export.json");
+                       auto text = academy.exportFile(dataDir + "/export.txt");
                        res.set_header("Content-Disposition",
-                                      "attachment; filename=school-personnel-backup.json");
-                       reply(res, 200, value);
+                                      "attachment; filename=school-personnel-backup.txt");
+                       res.set_content(text, "text/plain; charset=utf-8");
                    });
                });
 }

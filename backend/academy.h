@@ -39,7 +39,7 @@ class Academy {
     nlohmann::json ranking(const std::string &courseId);
     nlohmann::json studentCourses(const std::string &studentId);
     bool teaches(const std::string &courseId, const std::string &personId);
-    nlohmann::json exportFile(const std::string &filename);
+    std::string exportFile(const std::string &filename);
 };
 
 #endif

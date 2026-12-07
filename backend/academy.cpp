@@ -276,14 +276,14 @@ bool Academy::teaches(const string &courseId, const string &personId) {
 }
 
 // 导出：内存快照写临时文件、设置权限、原子替换并回读校验
-json Academy::exportFile(const string &filename) {
+string Academy::exportFile(const string &filename) {
     lock_guard<mutex> exportGuard(exportMutex);
-    json result = dao.snapshot();
+    string result = dao.exportText();
     auto temporary = filename + ".tmp";
     {
         ofstream stream(temporary, ios::binary);
         if (!stream) throw runtime_error("无法创建导出文件");
-        stream << result.dump(2);
+        stream << result;
         stream.close();
         if (!stream) throw runtime_error("导出文件写入失败");
     }
@@ -295,8 +295,7 @@ json Academy::exportFile(const string &filename) {
     std::filesystem::rename(temporary, filename);
     // 回读校验避免把失败的写入报告为成功。
     ifstream input(filename, ios::binary);
-    json verified;
-    input >> verified;
+    string verified((istreambuf_iterator<char>(input)), istreambuf_iterator<char>());
     if (verified != result) throw runtime_error("导出文件校验失败");
     return verified;
 }

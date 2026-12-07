@@ -92,6 +92,7 @@ public:
     void changePassword(const string& id, const string& salt, const string& hash,
                         long long iterations);
     nlohmann::json snapshot();
+    std::string exportText();
     void checkHealth();
 
 private:

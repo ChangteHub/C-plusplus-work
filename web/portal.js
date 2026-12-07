@@ -118,5 +118,12 @@ document.addEventListener("DOMContentLoaded",()=>{
   $("accountForm").addEventListener("submit",event=>{event.preventDefault();portalWrite(async()=>{await request("/api/accounts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({personId:$("accountPerson").value.trim(),password:$("accountPassword").value})});$("accountForm").reset();await loadAccounts();toast("个人账号已开通");});});
   $("passwordForm").addEventListener("submit",event=>{event.preventDefault();portalWrite(async()=>{await request("/api/auth/password",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({oldPassword:$("oldPassword").value,newPassword:$("newPassword").value})});showLogin("密码已修改，请重新登录");});});
   $("cancelAccountForm").addEventListener("submit",async event=>{event.preventDefault();if(await confirmPortal("确认销户？这将删除本人的登录账号、人员档案和成绩记录，无法撤销。"))await portalWrite(async()=>{await request("/api/auth/cancel",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:$("cancelPassword").value})});showLogin("销户已完成");});});
-  $("btnExport").onclick=()=>portalWrite(async()=>{const data=await request("/api/storage/export",{},true),url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"})),link=document.createElement("a");link.href=url;link.download="school-personnel-backup.json";document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("全部资料已导出到文件");});
+  $("btnExport").onclick=()=>portalWrite(async()=>{
+    // 导出接口返回纯文本备份（人员/账号/课程/成绩分节），直接下载为 .txt
+    const response=await fetch("/api/storage/export",{credentials:"same-origin",cache:"no-store"});
+    if(!response.ok){let message="导出失败";try{message=(await response.json()).error||message;}catch(_){}throw new Error(message);}
+    const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=url;link.download="school-personnel-backup.txt";document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);toast("全部资料已导出到文本文件");
+  });
 });

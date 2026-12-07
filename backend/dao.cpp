@@ -839,6 +839,31 @@ void Dao::changePassword(const string& id, const string& salt, const string& has
     writeLines(kSessions, kept);
 }
 
+std::string Dao::exportText() {
+    lock_guard<mutex> guard(dbMutex);
+    auto timestamp = chrono::duration_cast<chrono::seconds>(
+                         chrono::system_clock::now().time_since_epoch())
+                         .count();
+    std::string out = "# 学校人员信息管理系统数据备份\n";
+    out += "# 格式版本: 1\n";
+    out += "# 导出时间: " + to_string(timestamp) + "\n\n";
+    auto section = [&](const char* file, const char* title) {
+        out += "[";
+        out += title;
+        out += "]\n";
+        for (const auto& line : readLines(file)) {
+            out += line;
+            out += '\n';
+        }
+        out += '\n';
+    };
+    section(kPeople, "people");
+    section(kAccounts, "accounts");
+    section(kCourses, "courses");
+    section(kGrades, "grades");
+    return out;
+}
+
 nlohmann::json Dao::snapshot() {
     lock_guard<mutex> guard(dbMutex);
     using nlohmann::json;

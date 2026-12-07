@@ -84,7 +84,7 @@ Academy 通过 Dao 在同一把互斥锁内开户并保存人员，先写临时�
 
 ## 数据保存
 
-全部业务信息保存在数据目录的 5 个 .txt 文件（people/accounts/sessions/courses/grades）中。管理员导出使用 ofstream 写入 data/export.json，再用 ifstream 回读校验，包含人员、账号盐与密码散列、课程及成绩；不包含明文密码、管理员配置密码或会话令牌。JSON 用于资料查阅和文件流演示，**没有 JSON 导入功能**；完整恢复直接备份数据目录。
+全部业务信息保存在数据目录的 5 个 .txt 文件（people/accounts/sessions/courses/grades）中。管理员导出使用 ofstream 写入 data/export.txt，再用 ifstream 回读校验，包含人员、账号盐与密码散列、课程及成绩；不包含明文密码、管理员配置密码或会话令牌。文本备份用于资料查阅和文件流演示，**没有备份导入功能**；完整恢复直接备份数据目录。
 
 控制台与 Web 复用人员类，数据独立：控制台只维护人员并保存到 school_data.txt；完整账号、课程、成绩功能在 Web 版完成。导出包含账号散列，应作为私有备份保管。
 

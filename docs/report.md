@@ -55,9 +55,10 @@
 | data/courses.txt | 课程编号、名称、学分、授课人员 |
 | data/grades.txt | 课程编号、学号、百分之一分的整数成绩；课程与学号联合唯一 |
 | data/export.txt | 文件流导出的全部人员、账号、课程和成绩，不含明文密码或会话令牌 |
-| school_data.txt | 控制台人员文本记录；与 Web 数据独立 |
+| school_data.txt | 控制台人员档案；与控制台账号文件配套 |
+| accounts.txt（控制台版） | 控制台登录账号：人员编号、盐、密码散列 |
 
-人员编号变更时同步更新账号、会话、授课关系及成绩中的编号。删除人员会删除个人账号和成绩，并解除其授课关系。关闭账号保留人员和成绩；个人销户则删除本人相关业务记录。备份数据目录即可完整恢复，文本备份文件用于查阅及文件流演示，当前没有备份导入功能。
+前六行为 Web 服务器版使用的数据文件，统一放在数据目录 data/ 下；控制台版是独立程序，在本地运行时只生成 school_data.txt 与 accounts.txt 两个文件，与 Web 数据目录互不影响。人员编号变更时同步更新账号、会话、授课关系及成绩中的编号。删除人员会删除个人账号和成绩，并解除其授课关系。关闭账号保留人员和成绩；个人销户则删除本人相关业务记录。备份数据目录即可完整恢复，文本备份文件用于查阅及文件流演示，当前没有备份导入功能。
 
 ## 二 类结构图
 
@@ -391,16 +392,11 @@ G001 仅看到自己在 C++ 课程的 95 分、1/3 名次和高等数学的“�
 
 ## 参考文献
 
-[1] ISO/IEC JTC1/SC22/WG21. Working Draft Standard for Programming Language C++ N4950[EB/OL]. 2023[2026-10-11]. https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2023/n4950.pdf.
+[1] 谭浩强. C++程序设计: 第4版[M]. 北京: 清华大学出版社, 2021.
+[2] 黑马程序员. C++程序设计教程: 第2版[M]. 北京: 人民邮电出版社, 2021.
+[3] 郑莉, 董渊. C++语言程序设计: 第5版[M]. 北京: 清华大学出版社, 2020.
+[4] 王珊, 杜小勇, 陈红. 数据库系统概论: 第6版[M]. 北京: 高等教育出版社, 2023.
+[5] 谢希仁. 计算机网络: 第8版[M]. 北京: 电子工业出版社, 2021.
+[6] 张海藩, 吕云翔. 软件工程: 第4版[M]. 北京: 人民邮电出版社, 2021.
 
-[2] LOHMANN N. JSON for Modern C++ 3.12.0 Release Notes[EB/OL]. 2025-04-11[2026-10-11]. https://github.com/nlohmann/json/releases/tag/v3.12.0.
-
-[3] cppreference.com. std::filesystem[EB/OL]. 2025[2026-10-11]. https://en.cppreference.com/w/cpp/filesystem.
-
-[4] YHIROSE. cpp-httplib v0.60.1 Release Notes[EB/OL]. 2026-10-08[2026-10-11]. https://github.com/yhirose/cpp-httplib/releases/tag/v0.60.1.
-
-[5] OpenSSL Project. OpenSSL 3.5 PKCS5_PBKDF2_HMAC Manual[EB/OL]. 2025[2026-10-11]. https://docs.openssl.org/3.5/man3/PKCS5_PBKDF2_HMAC/.
-
-[6] OpenSSL Project. OpenSSL 3.5 Series Release Notes[EB/OL]. 2025[2026-10-11]. https://openssl-library.org/news/openssl-3.5-notes/.
-
-以上均为近五年的标准工作草案、官方版本资料或技术文档。项目实际目标为 C++17，Ubuntu 使用系统 OpenSSL；引用资料用于继承、JSON、HTTP、文件系统和密码派生原理，不声称所有运行库均采用文献版本。
+以上均为近五年国内出版的 C++、数据库、计算机网络与软件工程教材，分别用于类与对象、继承多态、文件存储、数据库原理和软件工程方法的参考；项目实际采用 C++17 标准库与系统加密库实现。

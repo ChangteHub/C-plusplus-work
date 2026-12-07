@@ -37,18 +37,18 @@ def class_diagram():
     im = Image.new("RGB", (1640, 1570), "white")
     d = ImageDraw.Draw(im)
     centered(d, 18, "学校人员类结构图", 40)
-    box(d, (540, 105, 1160, 395), "Person  «abstract»", [
-        "# id / name / gender / age / phone", "+ virtual getType / display / save",
-        "+ virtual ~Person()", "- static atomic<int> liveCount", "+ friend operator<<"], 26)
+    box(d, (540, 105, 1160, 420), "Person  «abstract»", [
+        "# id / name / gender / age / phone", "+ getType/display/save = 0",
+        "+ virtual ~Person()", "- static atomic<int> liveCount", "+ getLiveCount()", "+ friend operator<<"], 26)
     box(d, (35, 605, 395, 875), "AdminStaff", ["- department", "- position / salary", "+ override 虚函数"])
     box(d, (440, 605, 800, 875), "Teacher", ["- department", "- title / salary", "+ override 虚函数"])
     box(d, (840, 605, 1200, 875), "Student", ["- department / major", "- className / year", "+ override 虚函数"])
     box(d, (1240, 605, 1600, 875), "Worker", ["- department", "- job / salary", "+ override 虚函数"])
-    inheritance(d, [(215,605),(215,460),(610,460),(610,395)])
-    inheritance(d, [(620,605),(620,510),(770,510),(770,395)], "virtual public")
-    inheritance(d, [(1020,605),(1020,510),(940,510),(940,395)], "virtual public")
-    inheritance(d, [(1420,605),(1420,460),(1090,460),(1090,395)])
-    box(d, (440, 1190, 880, 1465), "GraduateStudent", ["- researchDirection", "- supervisor", "+ override 冲突的虚函数", "+ salary = 0"])
+    inheritance(d, [(215,605),(215,460),(610,460),(610,420)])
+    inheritance(d, [(620,605),(620,510),(770,510),(770,420)], "virtual public")
+    inheritance(d, [(1020,605),(1020,510),(940,510),(940,420)], "virtual public")
+    inheritance(d, [(1420,605),(1420,460),(1090,460),(1090,420)])
+    box(d, (440, 1190, 880, 1465), "GraduateStudent", ["- researchDirection", "- supervisor", "+ override 冲突的虚函数", "+ getSalary() const override"])
     box(d, (960, 1190, 1320, 1390), "Undergraduate", ["+ getType() = 本科生", "+ 默认虚析构"])
     inheritance(d, [(555,1190),(555,1035),(620,1035),(620,875)])
     inheritance(d, [(735,1190),(735,985),(1010,985),(1010,875)])

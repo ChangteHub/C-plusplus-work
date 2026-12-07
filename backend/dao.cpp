@@ -8,6 +8,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -54,6 +55,20 @@ double parseNumber(const string& text, const char* field) {
 // 读取指定下标字段；兼容旧版 10 字段记录，缺失字段使用默认值
 string fieldAt(const vector<string>& fields, size_t index, const string& fallback = "") {
     return index < fields.size() ? fields[index] : fallback;
+}
+
+// 把 Unix 秒数格式化为“年-月-日 时:分:秒”，便于阅读导出文件。
+string formatTimestamp(long long seconds) {
+    time_t value = static_cast<time_t>(seconds);
+    tm parts{};
+#ifdef _WIN32
+    localtime_s(&parts, &value);
+#else
+    localtime_r(&value, &parts);
+#endif
+    char buffer[32];
+    strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &parts);
+    return buffer;
 }
 
 }  // namespace
@@ -844,23 +859,123 @@ std::string Dao::exportText() {
     auto timestamp = chrono::duration_cast<chrono::seconds>(
                          chrono::system_clock::now().time_since_epoch())
                          .count();
-    std::string out = "# 学校人员信息管理系统数据备份\n";
-    out += "# 格式版本: 1\n";
-    out += "# 导出时间: " + to_string(timestamp) + "\n\n";
-    auto section = [&](const char* file, const char* title) {
-        out += "[";
-        out += title;
-        out += "]\n";
-        for (const auto& line : readLines(file)) {
-            out += line;
-            out += '\n';
-        }
-        out += '\n';
+    const string divider = "========================================================";
+    const string thin = "--------------------------------------------------------";
+    auto peopleLines = readLines(kPeople);
+    auto accountLines = readLines(kAccounts);
+    auto courseLines = readLines(kCourses);
+    auto gradeLines = readLines(kGrades);
+
+    std::string out = divider + "\n";
+    out += "  学校人员信息管理系统 · 数据备份\n";
+    out += divider + "\n";
+    out += "导出时间: " + formatTimestamp(timestamp) + "\n";
+    out += "数据统计: 人员 " + to_string(peopleLines.size()) + " 条 | 账号 " +
+           to_string(accountLines.size()) + " 条 | 课程 " + to_string(courseLines.size()) +
+           " 门 | 成绩 " + to_string(gradeLines.size()) + " 条\n\n";
+
+    auto title = [&](const string& name, size_t count) {
+        out += divider + "\n【" + name + "】 共 " + to_string(count) + " 条\n" + divider + "\n";
     };
-    section(kPeople, "people");
-    section(kAccounts, "accounts");
-    section(kCourses, "courses");
-    section(kGrades, "grades");
+    auto empty = [&] { out += "（暂无记录）\n\n"; };
+
+    title("人员档案", peopleLines.size());
+    if (peopleLines.empty()) {
+        empty();
+    } else {
+        int index = 0;
+        for (const auto& line : peopleLines) {
+            unique_ptr<Person> person(personFromLine(line));
+            const auto* graduate = dynamic_cast<const GraduateStudent*>(person.get());
+            const auto* teacher = dynamic_cast<const Teacher*>(person.get());
+            const auto* admin = dynamic_cast<const AdminStaff*>(person.get());
+            const auto* student = dynamic_cast<const Student*>(person.get());
+            const auto* worker = dynamic_cast<const Worker*>(person.get());
+            out += thin + "\n";
+            out += "人员 " + to_string(++index) + "\n";
+            out += "  类别: " + person->getType() + "\n";
+            out += "  编号: " + person->getId() + "\n";
+            out += "  姓名: " + person->getName() + "\n";
+            out += "  性别: " + person->getGender() + "\n";
+            out += "  年龄: " + to_string(person->getAge()) + "\n";
+            out += "  联系电话: " + (person->getPhone().empty() ? "—" : person->getPhone()) + "\n";
+            if (graduate) {
+                out += "  所属学院: " + graduate->getDepartment() + "\n";
+                out += "  专业: " + graduate->getMajor() + "\n";
+                out += "  班级: " + graduate->getClassName() + "\n";
+                out += "  入学年份: " + to_string(graduate->getAdmissionYear()) + "\n";
+                out += "  研究方向: " + graduate->getResearchDirection() + "\n";
+                out += "  导师: " + graduate->getSupervisor() + "\n";
+            } else if (teacher) {
+                out += "  所属院系: " + teacher->getDepartment() + "\n";
+                out += "  职称: " + teacher->getTitle() + "\n";
+                out += "  工资: " + formatDouble(teacher->getSalary()) + "\n";
+            } else if (admin) {
+                out += "  所属部门: " + admin->getDepartment() + "\n";
+                out += "  职务: " + admin->getPosition() + "\n";
+                out += "  工资: " + formatDouble(admin->getSalary()) + "\n";
+            } else if (student) {
+                out += "  所属学院: " + student->getDepartment() + "\n";
+                out += "  专业: " + student->getMajor() + "\n";
+                out += "  班级: " + student->getClassName() + "\n";
+                out += "  入学年份: " + to_string(student->getAdmissionYear()) + "\n";
+            } else if (worker) {
+                out += "  所属部门: " + worker->getDepartment() + "\n";
+                out += "  岗位: " + worker->getJob() + "\n";
+                out += "  工资: " + formatDouble(worker->getSalary()) + "\n";
+            }
+            out += "\n";
+        }
+    }
+
+    title("登录账号", accountLines.size());
+    if (accountLines.empty()) {
+        empty();
+    } else {
+        int index = 0;
+        for (const auto& line : accountLines) {
+            auto f = splitLine(line);
+            if (f.size() < 4) throw runtime_error("账号文件字段不足");
+            out += thin + "\n";
+            out += "账号 " + to_string(++index) + "\n";
+            out += "  人员编号: " + f[0] + "\n";
+            out += "  盐: " + f[1] + "\n";
+            out += "  密码散列: " + f[2] + "\n";
+            out += "  迭代次数: " + f[3] + "\n\n";
+        }
+    }
+
+    title("课程", courseLines.size());
+    if (courseLines.empty()) {
+        empty();
+    } else {
+        int index = 0;
+        for (const auto& line : courseLines) {
+            auto f = splitLine(line);
+            if (f.size() < 4) throw runtime_error("课程文件字段不足");
+            out += thin + "\n";
+            out += "课程 " + to_string(++index) + "\n";
+            out += "  课程编号: " + f[0] + "\n";
+            out += "  课程名称: " + f[1] + "\n";
+            out += "  学分: " + formatDouble(parseInteger(f[2], "credit_hundredths") / 100.0) + "\n";
+            out += "  授课人员编号: " + (f[3].empty() ? "—" : f[3]) + "\n\n";
+        }
+    }
+
+    title("成绩", gradeLines.size());
+    if (gradeLines.empty()) {
+        empty();
+    } else {
+        for (const auto& line : gradeLines) {
+            auto f = splitLine(line);
+            if (f.size() < 3) throw runtime_error("成绩文件字段不足");
+            out += "  " + f[0] + " | 学号 " + f[1] + " | 成绩 " +
+                   formatDouble(parseInteger(f[2], "score_hundredths") / 100.0) + "\n";
+        }
+        out += "\n";
+    }
+    out += divider + "\n";
+    out += "备份说明: 本文件为纯文本备份，可直接编辑和存档；密码仅保存散列，不包含明文。\n";
     return out;
 }
 

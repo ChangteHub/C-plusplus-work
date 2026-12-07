@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Assignment acceptance checks. Uses isolated text data directories, never production data."""
 import argparse
+import re
 import hashlib
 import json
 import os
@@ -105,14 +106,18 @@ def acceptance(server):
     require(isinstance(export_body,bytes),"export must be a plain text download")
     require("text/plain" in export_headers.get("Content-Type",""),"export content type")
     export_text=export_body.decode("utf-8")
-    require(all(section in export_text for section in ("[people]","[accounts]","[courses]","[grades]")),"complete text export sections")
+    require(all(section in export_text for section in ("人员档案","登录账号","课程","成绩")),"complete text export sections")
     require(PASSWORD not in export_text,"passwords must not be exported in plain text")
     saved=(Path(server.data_dir)/"export.txt").read_text(encoding="utf-8")
     equal(saved,export_text,"file stream write and read verification")
-    account=next(line for line in export_text.splitlines() if line.startswith("S1NEW|"))
-    fields=split_fields(account)
-    expected=hashlib.pbkdf2_hmac("sha256",PASSWORD.encode(),bytes.fromhex(fields[1]),int(fields[3])).hex()
-    equal(fields[2],expected,"platform PBKDF2 implementation")
+    lines=export_text.splitlines()
+    account_index=next(i for i,line in enumerate(lines) if "人员编号: S1NEW" in line)
+    block="\n".join(lines[account_index:account_index+5])
+    salt=re.search(r"盐:\s*([0-9a-f]+)",block).group(1)
+    stored_hash=re.search(r"密码散列:\s*([0-9a-f]+)",block).group(1)
+    iterations=int(re.search(r"迭代次数:\s*(\d+)",block).group(1))
+    expected=hashlib.pbkdf2_hmac("sha256",PASSWORD.encode(),bytes.fromhex(salt),iterations).hex()
+    equal(stored_hash,expected,"platform PBKDF2 implementation")
     group("complete file persistence and password hash interoperability",lambda:None)
     server.expect("POST","/api/auth/password",400,data={"oldPassword":"WrongPassword123!","newPassword":"NewPassword123!"},headers=accounts["S1NEW"])
     server.expect("POST","/api/auth/password",200,data={"oldPassword":PASSWORD,"newPassword":"NewPassword123!"},headers=accounts["S1NEW"])
